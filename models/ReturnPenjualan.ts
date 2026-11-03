@@ -8,6 +8,8 @@ export interface IItemReturnJual {
   kodeBarang: string;
   namaBarang: string;
   satuan: string;
+  /** Isi satuan dalam satuan terkecil, disalin dari item penjualan. */
+  isi: number;
   qty: number;
   harga: number;
   diskon: number;
@@ -45,6 +47,7 @@ const ItemReturnJualSchema = new Schema<IItemReturnJual>(
     kodeBarang:  { type: String, default: '' },
     namaBarang:  { type: String, default: '' },
     satuan:      { type: String, default: '' },
+    isi:         { type: Number, default: 1, min: 1 },
     qty:         { type: Number, default: 0 },
     harga:       { type: Number, default: 0 },
     diskon:      { type: Number, default: 0 },

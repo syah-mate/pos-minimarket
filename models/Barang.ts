@@ -1,5 +1,6 @@
 import mongoose, { Document, Model, Schema } from "mongoose";
 import { buildSearchTokens, TOKEN_SOURCE_FIELDS } from "@/lib/searchTokens";
+import type { SatuanItem } from "@/lib/satuan";
 
 export interface IBarang extends Document {
   kode: string;
@@ -12,6 +13,8 @@ export interface IBarang extends Document {
   satuanBeli: string;
   satuanJual: string;
   isi: number;
+  /** Satuan bertingkat, urut dari terkecil (isi 1). Lihat lib/satuan.ts. */
+  satuanList: SatuanItem[];
   hargaBeli: number;
   hargaJual: number;
   hargaJualToko: number;
@@ -44,6 +47,19 @@ const BarangSchema = new Schema<IBarang>(
     satuanBeli: { type: String, default: "PCS" },
     satuanJual: { type: String, default: "PCS" },
     isi: { type: Number, default: 1, min: 1 },
+    // Kosong pada barang lama — getSatuanList() menurunkannya dari field lama.
+    satuanList: {
+      type: [
+        new Schema<SatuanItem>(
+          {
+            satuan: { type: String, required: true, trim: true, uppercase: true },
+            isi: { type: Number, required: true, min: 1 },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     hargaBeli: { type: Number, default: 0, min: 0 },
     hargaJual: { type: Number, default: 0, min: 0 },
     hargaJualToko: { type: Number, default: 0, min: 0 },

@@ -4,6 +4,7 @@ import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
 import Pelanggan from '@/models/Pelanggan';
 import { requireRole } from '@/lib/authz';
+import { stokQty } from '@/lib/satuan';
 
 export async function GET(
   _: NextRequest,
@@ -37,7 +38,7 @@ export async function PUT(
   // Revert stok lama
   for (const item of old.items) {
     if (!item.barangId || !item.qty) continue;
-    await Barang.findByIdAndUpdate(item.barangId, { $inc: { stok: item.qty } });
+    await Barang.findByIdAndUpdate(item.barangId, { $inc: { stok: stokQty(item) } });
   }
   // Revert piutang lama
   if (old.pembayaran !== 'Cash' && old.pelangganId && old.grandTotal > 0) {
@@ -52,7 +53,7 @@ export async function PUT(
   // Apply stok baru
   for (const item of items) {
     if (!item.barangId || !item.qty) continue;
-    await Barang.findByIdAndUpdate(item.barangId, { $inc: { stok: -item.qty } });
+    await Barang.findByIdAndUpdate(item.barangId, { $inc: { stok: -stokQty(item) } });
   }
   // Apply piutang baru
   if (pembayaran !== 'Cash' && pelangganId && grandTotal > 0) {
@@ -77,7 +78,7 @@ export async function DELETE(
   // Revert stok
   for (const item of doc.items) {
     if (!item.barangId || !item.qty) continue;
-    await Barang.findByIdAndUpdate(item.barangId, { $inc: { stok: item.qty } });
+    await Barang.findByIdAndUpdate(item.barangId, { $inc: { stok: stokQty(item) } });
   }
   // Revert piutang
   if (doc.pembayaran !== 'Cash' && doc.pelangganId && doc.grandTotal > 0) {

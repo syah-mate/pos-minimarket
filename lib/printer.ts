@@ -1,4 +1,5 @@
 import type { PrinterErrorCode, ReceiptData } from "@/types/electron";
+import { buildReceiptHtml } from "@/lib/receiptHtml";
 
 export function isElectron(): boolean {
   return typeof window !== "undefined" && !!window.electronAPI?.isElectron;
@@ -41,9 +42,64 @@ function assertOk(res: unknown): void {
   }
 }
 
+// Cetak lewat browser: struk HTML 80mm dirender di iframe tersembunyi lalu
+// print(). Di Chrome yang dibuka dengan --kiosk-printing, struk langsung masuk
+// ke printer default tanpa dialog (lihat docs/SETUP-PC-KASIR.md). Di Chrome
+// biasa, dialog cetak tetap muncul.
+function printViaBrowser(data: ReceiptData): Promise<{ ok: true; transport: "browser" }> {
+  return new Promise((resolve, reject) => {
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.style.cssText =
+      "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;";
+
+    let done = false;
+    const cleanup = () => {
+      // Beri jeda agar Chrome selesai menyerahkan job ke spooler sebelum
+      // dokumen iframe dibuang.
+      setTimeout(() => iframe.remove(), 1000);
+    };
+    const loadTimeout = setTimeout(() => {
+      if (done) return;
+      done = true;
+      iframe.remove();
+      reject(new PrintFailedError("PRINT_FAILED", "Struk tidak dapat disiapkan untuk dicetak."));
+    }, 10000);
+
+    iframe.onload = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(loadTimeout);
+      const win = iframe.contentWindow;
+      if (!win) {
+        iframe.remove();
+        reject(new PrintFailedError("PRINT_FAILED", "Struk tidak dapat disiapkan untuk dicetak."));
+        return;
+      }
+      try {
+        win.focus();
+        win.print(); // blok sampai job dikirim (kiosk) / dialog ditutup (biasa)
+        resolve({ ok: true, transport: "browser" });
+      } catch (e) {
+        reject(new PrintFailedError("PRINT_FAILED", (e as Error).message));
+      } finally {
+        cleanup();
+      }
+    };
+
+    iframe.srcdoc = buildReceiptHtml(data);
+    document.body.appendChild(iframe);
+  });
+}
+
+// Electron → IPC ke main process (ESC/POS langsung, tidak berubah).
+// Browser   → struk HTML + print() (driver printer Windows).
 export async function printReceipt(data: ReceiptData) {
   if (!isElectron()) {
-    throw new Error("Cetak struk hanya tersedia di aplikasi desktop (Electron).");
+    if (typeof window === "undefined") {
+      throw new Error("Cetak struk hanya dapat dijalankan di browser.");
+    }
+    return printViaBrowser(data);
   }
   const res = await window.electronAPI!.printReceipt(data);
   assertOk(res);

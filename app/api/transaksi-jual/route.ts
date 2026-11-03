@@ -5,6 +5,7 @@ import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
 import Pelanggan from '@/models/Pelanggan';
 import { requireRole } from '@/lib/authz';
+import { stokQty } from '@/lib/satuan';
 
 const MAX_RETRY_REFNO = 3;
 
@@ -125,16 +126,21 @@ export async function POST(req: NextRequest) {
         const isKredit = pembayaran !== 'Cash';
         const piutang = isKredit ? grandTotal : 0;
 
-        // Validate stock sebelum decrement
+        // Validate stock sebelum decrement. Kebutuhan dijumlah per barang dalam
+        // satuan terkecil — satu barang bisa muncul di beberapa baris (PCS & DOS).
+        const butuh = new Map<string, number>();
         for (const item of items) {
           if (!item.barangId || !item.qty) continue;
-          const barang = await Barang.findById(item.barangId).session(session);
+          butuh.set(item.barangId, (butuh.get(item.barangId) ?? 0) + stokQty(item));
+        }
+        for (const [barangId, qty] of butuh) {
+          const barang = await Barang.findById(barangId).session(session);
           if (!barang) {
-            throw new Error(`Barang dengan ID ${item.barangId} tidak ditemukan`);
+            throw new Error(`Barang dengan ID ${barangId} tidak ditemukan`);
           }
-          if (barang.stok < item.qty) {
+          if (barang.stok < qty) {
             throw new Error(
-              `Stok ${barang.nama} tidak cukup (tersisa ${barang.stok}, dibutuhkan ${item.qty})`
+              `Stok ${barang.nama} tidak cukup (tersisa ${barang.stok}, dibutuhkan ${qty})`
             );
           }
         }
@@ -151,7 +157,7 @@ export async function POST(req: NextRequest) {
           if (!item.barangId || !item.qty) continue;
           await Barang.findByIdAndUpdate(
             item.barangId,
-            { $inc: { stok: -item.qty } },
+            { $inc: { stok: -stokQty(item) } },
             { session }
           );
         }

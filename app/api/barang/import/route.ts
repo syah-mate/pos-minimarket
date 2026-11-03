@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/authz";
 import connectDB from "@/lib/db";
 import Barang from "@/models/Barang";
+import { legacyFromList, mergeLegacyIntoList, type SatuanItem } from "@/lib/satuan";
 import * as XLSX from "xlsx";
 
 // Allowed MIME types
@@ -190,10 +191,17 @@ export async function POST(request: NextRequest) {
       }
 
       try {
+        // Format Excel hanya punya 2 satuan (jual & beli). Satuan tengah yang
+        // sudah ada di barang dipertahankan agar import ulang tidak menghapusnya.
+        const existing = await Barang.findOne({ kode: parsed.kode })
+          .select("satuanList")
+          .lean<{ satuanList?: SatuanItem[] } | null>();
+        const satuan = legacyFromList(mergeLegacyIntoList(existing?.satuanList, parsed));
+
         // Upsert by kode: update existing, insert new
         await Barang.findOneAndUpdate(
           { kode: parsed.kode },
-          { $set: parsed },
+          { $set: { ...parsed, ...satuan } },
           { upsert: true, new: true, runValidators: true }
         );
         results.success++;

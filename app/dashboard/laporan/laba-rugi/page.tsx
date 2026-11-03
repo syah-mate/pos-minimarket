@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback } from 'react';
 import jsPDF from 'jspdf';
-import { fetchAllPages } from '@/lib/apiList';
+import { useKategoriBarang } from '@/app/hooks/useKategoriBarang';
 
 // ─── Identitas perusahaan pada kop laporan ────────────────────────────────────
 const PERUSAHAAN = {
@@ -26,6 +26,8 @@ interface ItemJual {
   barangId: string;
   namaBarang: string;
   qty: number;
+  /** Isi satuan dalam satuan terkecil (item lama: tidak ada → 1). */
+  isi?: number;
   harga: number;
   discRp: number;
   subtotal: number;
@@ -98,12 +100,10 @@ function toLocalDay(s: string) {
   return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
 }
 
-/** yyyy-mm-dd + n hari. Dipakai melebarkan rentang query ke server. */
-function addDays(s: string, n: number) {
+/** yyyy-mm-dd (+ n hari) → ISO instant tengah malam waktu LOKAL. */
+function localMidnightIso(s: string, addDays = 0) {
   const [y, m, d] = s.split('-').map(Number);
-  const dt = new Date(y, (m || 1) - 1, (d || 1) + n);
-  const p = (v: number) => String(v).padStart(2, '0');
-  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
+  return new Date(y, (m || 1) - 1, (d || 1) + addDays).toISOString();
 }
 
 // ─── Geometri laporan (mm, A4 portrait) ───────────────────────────────────────
@@ -162,10 +162,12 @@ export default function LaporanLabaRugiPage() {
   const [tglSampai, setTglSampai] = useState(todayStr());
   const [hanyaPenjualan, setHanyaPenjualan] = useState('ya');
 
-  const [barang, setBarang] = useState<BarangRef[]>([]);
-  const [memuatOpsi, setMemuatOpsi] = useState(true);
+  // Dropdown kategori: satu query distinct ringan. Data laporan baru diambil
+  // saat "Tampilkan" lewat /api/laporan/laba-rugi.
+  const { opsiKategori, memuat: memuatOpsi, error: errorOpsi } = useKategoriBarang();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [errorLaporan, setError] = useState('');
+  const error = errorLaporan || errorOpsi;
   const [warning, setWarning] = useState('');
   const [empty, setEmpty] = useState(false);
   const [pdfUrl, setPdfUrl] = useState('');
@@ -178,34 +180,6 @@ export default function LaporanLabaRugiPage() {
     });
   }, []);
 
-  /** Master barang: sumber kode, kategori, dan harga beli (dasar HPP). */
-  const muatBarang = useCallback(
-    () => fetchAllPages<BarangRef>('/api/barang?fields=stok', undefined, 200, 200),
-    []
-  );
-
-  useEffect(() => {
-    let batal = false;
-    const jalan = async () => {
-      try {
-        const rows = await muatBarang();
-        if (!batal) setBarang(rows);
-      } catch (err: unknown) {
-        if (!batal) setError(err instanceof Error ? err.message : 'Gagal memuat data barang');
-      } finally {
-        if (!batal) setMemuatOpsi(false);
-      }
-    };
-    void jalan();
-    return () => { batal = true; };
-  }, [muatBarang]);
-
-  // Opsi diambil dari nilai yang benar-benar ada di master barang, supaya setiap
-  // pilihan dijamin mengembalikan baris.
-  const opsiKategori = useMemo(
-    () => Array.from(new Set(barang.map((b) => (b.kategori || '').trim()).filter(Boolean))).sort(),
-    [barang]
-  );
 
   const buildPdf = useCallback(
     (rows: Baris[]) => {
@@ -358,17 +332,25 @@ export default function LaporanLabaRugiPage() {
     setWarning('');
     setEmpty(false);
     try {
-      // Master barang di-refresh supaya HPP memakai harga beli terkini.
-      const master = await muatBarang();
-      setBarang(master);
-      const byId = new Map(master.map((b) => [b._id, b]));
-
-      // Server memotong rentang `tanggal` pada batas midnight; rentang dilebarkan
-      // sehari di kedua sisi lalu disaring ulang di sini memakai tanggal lokal.
+      // Satu request: jual (+ koreksi) dalam periode, plus master barang yang
+      // dipakai saja (harga beli terkini → dasar HPP). Batas hari dihitung di
+      // waktu lokal: [dari 00:00, sampai+1 00:00).
       const params = new URLSearchParams();
-      if (tglDari) params.set('tglDari', addDays(tglDari, -1));
-      if (tglSampai) params.set('tglSampai', addDays(tglSampai, 1));
-      params.set('includeItems', '1');
+      if (tglDari) params.set('dari', localMidnightIso(tglDari));
+      if (tglSampai) params.set('sampai', localMidnightIso(tglSampai, 1));
+      if (hanyaPenjualan !== 'ya') params.set('koreksi', '1');
+      const res = await fetch(`/api/laporan/laba-rugi?${params.toString()}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        jual: TransaksiJualDoc[];
+        koreksi: KoreksiStokDoc[];
+        barang: BarangRef[];
+        koreksiDitolak: boolean;
+      };
+      const byId = new Map(data.barang.map((b) => [b._id, b]));
 
       const dalamPeriode = (hari: string) =>
         !!hari && (!tglDari || hari >= tglDari) && (!tglSampai || hari <= tglSampai);
@@ -380,14 +362,7 @@ export default function LaporanLabaRugiPage() {
       const rows: Baris[] = [];
 
       // ── Penjualan barang ──
-      const jual = await fetchAllPages<TransaksiJualDoc>(
-        `/api/transaksi-jual?${params.toString()}`,
-        undefined,
-        200,
-        200
-      );
-
-      for (const t of jual) {
+      for (const t of data.jual) {
         const hari = toLocalDay(t.tanggal);
         if (!dalamPeriode(hari)) continue;
         for (const it of t.items || []) {
@@ -395,7 +370,8 @@ export default function LaporanLabaRugiPage() {
           if (!cocokKategori(b)) continue;
           // subtotal item sudah bersih dari diskon baris.
           const hJual = Number(it.subtotal) || 0;
-          const hpp = (Number(it.qty) || 0) * (Number(b?.hargaBeli) || 0);
+          // hargaBeli = per satuan terkecil, jadi qty dikali isi satuannya.
+          const hpp = (Number(it.qty) || 0) * (Number(it.isi) || 1) * (Number(b?.hargaBeli) || 0);
           rows.push({
             tanggal: hari,
             refNo: t.refNo || '',
@@ -413,40 +389,33 @@ export default function LaporanLabaRugiPage() {
 
       // ── Koreksi stok: menambah/mengurangi nilai persediaan tanpa penjualan ──
       if (hanyaPenjualan !== 'ya') {
-        try {
-          const koreksi = await fetchAllPages<KoreksiStokDoc>(
-            '/api/koreksi-stok',
-            undefined,
-            100,
-            200
-          );
-          for (const k of koreksi) {
-            const hari = toLocalDay(k.tanggal);
-            if (!dalamPeriode(hari)) continue;
-            for (const it of k.items || []) {
-              const b = byId.get(it.barangId);
-              if (!cocokKategori(b)) continue;
-              // Selisih minus = barang berkurang → rugi sebesar nilai persediaan.
-              const nilai = (Number(it.selisih) || 0) * (Number(b?.hargaBeli) || 0);
-              if (!nilai) continue;
-              rows.push({
-                tanggal: hari,
-                refNo: k.refNo || '',
-                kode: b?.kode || '',
-                nama: b?.nama || it.namaBarang || '',
-                keterangan: 'KOREKSI BARANG',
-                diskon: 0,
-                hJual: 0,
-                hpp: Math.abs(nilai),
-                laba: nilai,
-                penjualan: false,
-              });
-            }
-          }
-        } catch {
+        if (data.koreksiDitolak) {
           // Koreksi stok hanya boleh dibaca admin. Laporan penjualan tetap
           // dicetak, tapi user perlu tahu bagian ini tidak ikut.
           setWarning('Data koreksi barang tidak dapat diambil; laporan hanya berisi penjualan.');
+        }
+        for (const k of data.koreksi) {
+          const hari = toLocalDay(k.tanggal);
+          if (!dalamPeriode(hari)) continue;
+          for (const it of k.items || []) {
+            const b = byId.get(it.barangId);
+            if (!cocokKategori(b)) continue;
+            // Selisih minus = barang berkurang → rugi sebesar nilai persediaan.
+            const nilai = (Number(it.selisih) || 0) * (Number(b?.hargaBeli) || 0);
+            if (!nilai) continue;
+            rows.push({
+              tanggal: hari,
+              refNo: k.refNo || '',
+              kode: b?.kode || '',
+              nama: b?.nama || it.namaBarang || '',
+              keterangan: 'KOREKSI BARANG',
+              diskon: 0,
+              hJual: 0,
+              hpp: Math.abs(nilai),
+              laba: nilai,
+              penjualan: false,
+            });
+          }
         }
       }
 
@@ -471,7 +440,7 @@ export default function LaporanLabaRugiPage() {
     } finally {
       setLoading(false);
     }
-  }, [muatBarang, kategori, tglDari, tglSampai, hanyaPenjualan, buildPdf, replacePdfUrl]);
+  }, [kategori, tglDari, tglSampai, hanyaPenjualan, buildPdf, replacePdfUrl]);
 
   const inputCls =
     'w-full border border-gray-300 rounded px-3 py-2 text-sm focus:ring-2 focus:ring-blue-400 focus:outline-none';

@@ -5,6 +5,7 @@ import ReturnPenjualan from '@/models/ReturnPenjualan';
 import Barang from '@/models/Barang';
 import Pelanggan from '@/models/Pelanggan';
 import { requireRole } from '@/lib/authz';
+import { stokQty } from '@/lib/satuan';
 import { parsePaging, pagedJson } from '@/lib/paging';
 
 const MAX_RETRY_REFNO = 3;
@@ -79,7 +80,7 @@ export async function POST(req: NextRequest) {
           if (!item.barangId || !item.qty) continue;
           await Barang.findByIdAndUpdate(
             item.barangId,
-            { $inc: { stok: item.qty } },
+            { $inc: { stok: stokQty(item) } },
             { session }
           );
         }

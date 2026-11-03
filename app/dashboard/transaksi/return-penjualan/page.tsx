@@ -13,7 +13,7 @@ interface PelangganOption {
 interface KasOption { _id: string; kode: string; nama: string; saldo: number; }
 
 interface JualItem {
-  barangId: string; namaBarang: string; satuan: string;
+  barangId: string; namaBarang: string; satuan: string; isi?: number;
   qty: number; harga: number; discRp: number; subtotal: number;
 }
 interface JualDoc {
@@ -31,6 +31,7 @@ interface ItemRow {
   kodeBarang: string;
   namaBarang: string;
   satuan: string;
+  isi: number;
   qty: number;
   harga: number;
   diskon: number;
@@ -61,7 +62,7 @@ function emptyRow(): ItemRow {
   return {
     _key: Math.random().toString(36).slice(2),
     fakturId: '', noFakturInput: '', noFaktur: '', tglJual: '',
-    barangId: '', kodeBarang: '', namaBarang: '', satuan: '',
+    barangId: '', kodeBarang: '', namaBarang: '', satuan: '', isi: 1,
     qty: 0, harga: 0, diskon: 0, subtotal: 0,
     tipe: 'kembali_uang', alasan: '',
   };
@@ -360,7 +361,7 @@ export default function ReturnPenjualanPage() {
     setPelangganAlamat(doc.pelangganAlamat || '');
     setKasId(doc.kasId || ''); setKasKode(doc.kasKode || ''); setKasNama(doc.kasNama || '');
     const loadedItems: ItemRow[] = (doc.items || []).map((it: Omit<ItemRow, '_key' | 'noFakturInput'>) => ({
-      ...it, _key: Math.random().toString(36).slice(2), noFakturInput: it.noFaktur,
+      ...it, isi: it.isi || 1, _key: Math.random().toString(36).slice(2), noFakturInput: it.noFaktur,
     }));
     setItems(ensureEmptyLast(loadedItems));
     setActiveRow(0); setError(''); setShowForm(true);
@@ -401,7 +402,7 @@ export default function ReturnPenjualanPage() {
       fakturId: faktur._id, noFaktur: faktur.refNo, noFakturInput: faktur.refNo,
       tglJual: toDateInput(faktur.tanggal),
       barangId: jualItem.barangId, kodeBarang, namaBarang: jualItem.namaBarang,
-      satuan: jualItem.satuan, qty: jualItem.qty, harga: jualItem.harga,
+      satuan: jualItem.satuan, isi: jualItem.isi || 1, qty: jualItem.qty, harga: jualItem.harga,
       diskon: jualItem.discRp || 0,
       subtotal: jualItem.subtotal,
     };

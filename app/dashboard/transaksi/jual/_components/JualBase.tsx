@@ -8,7 +8,9 @@ import { useDebouncedFetch } from '@/app/hooks/useDebouncedFetch';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
 import { useInfiniteScrollSentinel } from '@/app/hooks/useInfiniteScrollSentinel';
-import { isElectron, printReceipt } from '@/lib/printer';
+import { printReceipt } from '@/lib/printer';
+import SatuanPicker from '@/components/SatuanPicker';
+import { getSatuanList, type SatuanItem } from '@/lib/satuan';
 import type { ReceiptData } from '@/types/electron';
 import { FiPrinter } from 'react-icons/fi';
 
@@ -21,6 +23,9 @@ interface BarangOption {
   kode: string;
   nama: string;
   satuanJual: string;
+  satuanBeli?: string;
+  isi?: number;
+  satuanList?: SatuanItem[];
   hargaJual: number;
   hargaJualToko: number;
   hargaJualPartai: number;
@@ -65,6 +70,8 @@ interface ItemRow {
   barangId: string;
   namaBarang: string;
   satuan: string;
+  /** Isi satuan dalam satuan terkecil; stok berkurang `qty * isi`. */
+  isi: number;
   stok: number;
   lokasi: string;
   qty: number;
@@ -118,7 +125,7 @@ function todayStr() { return toDateInput(new Date()); }
 function emptyRow(): ItemRow {
   return {
     _key: Math.random().toString(36).slice(2),
-    barangId: '', namaBarang: '', satuan: '', stok: 0, lokasi: '',
+    barangId: '', namaBarang: '', satuan: '', isi: 1, stok: 0, lokasi: '',
     qty: 0, harga: 0, discPct: 0, discRp: 0, subtotal: 0,
   };
 }
@@ -554,7 +561,15 @@ function NumberCell({ value, onChange, onNavigate, bufferStr }: {
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
-const EDITABLE_COLS = [1, 3, 4, 5, 6]; // namaBarang, qty, harga, discPct, discRp
+const EDITABLE_COLS = [1, 2, 3, 4, 5, 6]; // namaBarang, satuan, qty, harga, discPct, discRp
+const SATUAN_COL = 2;
+// Kolom yang menerima ketikan angka langsung (tanpa nama barang & satuan).
+const NUMBER_COLS = EDITABLE_COLS.filter(c => c !== 1 && c !== SATUAN_COL);
+
+// Nama item di struk: sertakan satuan bila bukan satuan terkecil, supaya
+// "2 x Rp80.000" jelas per DOS, bukan per PCS.
+const receiptItemName = (nama: string, satuan: string, isi: number) =>
+  isi > 1 && satuan ? `${nama} (${satuan})` : nama;
 
 // ─── Main Component ────────────────────────────────────────────────────────────
 
@@ -663,6 +678,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const [showKaryawanPicker, setShowKaryawanPicker] = useState(false);
   const [showCabangPicker, setShowCabangPicker] = useState(false);
   const [targetRow, setTargetRow] = useState(0);
+  // Pemilih satuan untuk baris yang sudah berisi barang.
+  const [satuanPicker, setSatuanPicker] = useState<{ row: number; barang: BarangOption } | null>(null);
 
   // Add barang modal
   const [showAddBarangModal, setShowAddBarangModal] = useState(false);
@@ -736,27 +753,67 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setActiveCol(1);
   }
 
-  function applyBarangToRow(idx: number, b: BarangOption) {
-    const harga = jenis === 'toko'
+  // Harga jual master = harga per satuan terkecil, sesuai jenis penjualan.
+  function hargaPerPcs(b: BarangOption) {
+    return jenis === 'toko'
       ? (b.hargaJualToko || b.hargaJual)
       : jenis === 'partai'
       ? (b.hargaJualPartai || b.hargaJual)
       : (b.hargaJualCabang || b.hargaJual);
+  }
+
+  // Barang baru masuk dengan satuan terkecil (isi 1) supaya scan tetap cepat.
+  // Satuan diganti lewat kolom SATUAN (panah ke kolom itu lalu Enter, atau klik).
+  function applyBarangToRow(idx: number, b: BarangOption) {
+    const sat = getSatuanList(b)[0];
+    const harga = hargaPerPcs(b) * sat.isi;
     const discPct = b.diskon;
     const qty = 1;
     const discRp = Math.round(qty * harga * (discPct / 100));
     setItems(prev => prev.map((r, i) => i !== idx ? r : {
       ...r,
       barangId: b._id, namaBarang: b.nama,
-      satuan: b.satuanJual, stok: b.stok, lokasi: b.lokasi,
+      satuan: sat.satuan, isi: sat.isi, stok: b.stok, lokasi: b.lokasi,
       qty, harga, discPct, discRp,
       subtotal: Math.max(0, qty * harga - discRp),
     }));
   }
 
+  // Buka pemilih satuan untuk baris `idx`. Data barang diambil ulang supaya
+  // daftar satuan selalu yang terbaru dari master.
+  async function openSatuanPicker(idx: number) {
+    const row = itemsRef.current[idx];
+    if (!row?.barangId) return;
+    commitBuffer();
+    setActiveRow(idx); setActiveCol(SATUAN_COL);
+    const res = await fetch(`/api/barang/${row.barangId}`);
+    if (!res.ok) return;
+    const b: BarangOption = await res.json();
+    setSatuanPicker({ row: idx, barang: b });
+  }
+
+  // Ganti satuan baris. Harga dikonversi lewat harga per satuan terkecil
+  // (mempertahankan harga yang sudah diubah kasir); qty & diskon % tetap.
+  function handleSelectSatuan(sat: SatuanItem) {
+    const picker = satuanPicker;
+    setSatuanPicker(null);
+    if (!picker) return;
+    const row = itemsRef.current[picker.row];
+    if (!row?.barangId || row.satuan === sat.satuan) return;
+    const perPcs = row.harga / (row.isi || 1);
+    updateItem(picker.row, {
+      satuan: sat.satuan,
+      isi: sat.isi,
+      harga: Math.round(perPcs * sat.isi),
+      discPct: row.discPct, // hitung ulang diskon Rp dari harga baru
+    });
+  }
+
   function addBarangToForm(idx: number, b: BarangOption) {
     const current = itemsRef.current;
-    const existingIdx = current.findIndex(r => r.barangId === b._id);
+    // Scan ulang barang yang sama menambah qty baris satuan terkecilnya.
+    const smallest = getSatuanList(b)[0].satuan;
+    const existingIdx = current.findIndex(r => r.barangId === b._id && r.satuan === smallest);
     if (existingIdx !== -1) {
       const existing = current[existingIdx];
       updateItem(existingIdx, { qty: existing.qty + 1, discPct: existing.discPct });
@@ -813,7 +870,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setKeterangan(doc.keterangan || '');
     setDisc(doc.disc || 0); setPpn(doc.ppn || 0); setCetakNota(doc.cetakNota ?? true);
     const loadedItems: ItemRow[] = (doc.items || []).map((it: Omit<ItemRow, '_key'>) => ({
-      ...it, _key: Math.random().toString(36).slice(2),
+      ...it, isi: it.isi || 1, _key: Math.random().toString(36).slice(2),
     }));
     setItems(ensureEmptyLastRow(loadedItems));
     setActiveRow(0); setActiveCol(1); setNumberBuffer(null); setError(''); setShowForm(true);
@@ -904,16 +961,17 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       const data = text ? JSON.parse(text) : {};
       if (!res.ok) { setError(data.error || 'Gagal menyimpan.'); return; }
 
-      // Cetak struk hanya di aplikasi desktop. Kegagalan cetak TIDAK membatalkan
-      // transaksi yang sudah tersimpan — struk disimpan agar bisa dicetak ulang
-      // lewat modal (tanpa membuat transaksi baru).
-      if (cetakNota && isElectron()) {
+      // Cetak struk: Electron via IPC (ESC/POS), browser via print() — tanpa
+      // dialog bila Chrome dibuka dengan --kiosk-printing. Kegagalan cetak TIDAK
+      // membatalkan transaksi yang sudah tersimpan — struk disimpan agar bisa
+      // dicetak ulang lewat modal (tanpa membuat transaksi baru).
+      if (cetakNota) {
         const payload: ReceiptData = {
           invoiceNo: data.refNo || refNo,
           date: new Date().toLocaleString('id-ID'),
           cashier: spg || body.operator,
           items: validItems.map(r => ({
-            name: r.namaBarang,
+            name: receiptItemName(r.namaBarang, r.satuan, r.isi),
             qty: r.qty,
             price: r.harga,
             total: r.subtotal,
@@ -969,8 +1027,9 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         invoiceNo: doc.refNo,
         date: new Date(doc.tanggal).toLocaleString('id-ID'),
         cashier: doc.spg || doc.operator || 'admin',
-        items: (doc.items || []).map((it: { namaBarang: string; qty: number; harga: number; subtotal: number }) => ({
-          name: it.namaBarang, qty: it.qty, price: it.harga, total: it.subtotal,
+        items: (doc.items || []).map((it: { namaBarang: string; satuan?: string; isi?: number; qty: number; harga: number; subtotal: number }) => ({
+          name: receiptItemName(it.namaBarang, it.satuan || '', it.isi || 1),
+          qty: it.qty, price: it.harga, total: it.subtotal,
         })),
         subtotal: sub,
         discount: discAmt,
@@ -1066,6 +1125,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
           commitBuffer();
           setTargetRow(activeRow);
           setShowBarangPicker(true);
+        } else if (activeCol === SATUAN_COL) {
+          openSatuanPicker(activeRow);
         } else {
           // Commit buffer on number column
           commitBuffer();
@@ -1095,7 +1156,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       }
 
       // Number keys (0-9) or dot on number columns → append to buffer + update value
-      if (/^[0-9.]$/.test(e.key) && EDITABLE_COLS.slice(1).includes(activeCol)) {
+      if (/^[0-9.]$/.test(e.key) && NUMBER_COLS.includes(activeCol)) {
         e.preventDefault();
         const row = itemsRef.current[activeRow];
         if (!row?.barangId) return; // don't edit empty rows
@@ -1434,7 +1495,16 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                         </div>
                       </td>
 
-                      <td className="border-r border-gray-200 px-2 py-0.5 text-xs">{row.satuan}</td>
+                      {/* SATUAN — sengaja bukan <input>, supaya panah kiri/kanan tetap
+                          ditangani navigasi grid. Enter / klik membuka pemilih satuan. */}
+                      <td
+                        className={`border-r border-gray-200 px-2 py-0.5 text-xs whitespace-nowrap ${row.barangId ? 'cursor-pointer' : ''} ${isActiveRow && activeCol === SATUAN_COL ? 'ring-2 ring-orange-400 bg-yellow-100' : ''}`}
+                        title={row.barangId ? 'Enter / klik untuk ganti satuan' : undefined}
+                        onClick={e => { e.stopPropagation(); if (row.barangId) openSatuanPicker(idx); }}
+                      >
+                        {row.satuan}
+                        {row.isi > 1 && <span className="text-gray-400"> ({row.isi})</span>}
+                      </td>
 
                       <td className={`border-r border-gray-200 ${isActiveRow && activeCol === 3 ? 'ring-2 ring-orange-400 bg-yellow-100' : ''}`}>
                         <NumberCell value={row.qty}
@@ -1571,6 +1641,19 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       {showKaryawanPicker && <KaryawanPicker onSelect={handleSelectKaryawan} onClose={() => setShowKaryawanPicker(false)} />}
       {showBarangPicker && <BarangPicker jenis={jenis} onSelect={handleSelectBarang} onClose={() => setShowBarangPicker(false)} onAddBarang={() => setShowAddBarangModal(true)} refreshKey={barangRefreshKey} />}
       {showCabangPicker && <CabangPicker onSelect={handleSelectCabang} onClose={() => setShowCabangPicker(false)} />}
+      {satuanPicker && (
+        <SatuanPicker
+          namaBarang={satuanPicker.barang.nama}
+          satuanList={getSatuanList(satuanPicker.barang)}
+          current={items[satuanPicker.row]?.satuan}
+          hargaLabel="HARGA / SAT"
+          hargaPerPcs={items[satuanPicker.row]
+            ? items[satuanPicker.row].harga / (items[satuanPicker.row].isi || 1)
+            : hargaPerPcs(satuanPicker.barang)}
+          onSelect={handleSelectSatuan}
+          onClose={() => setSatuanPicker(null)}
+        />
+      )}
       {showAddBarangModal && (
         <BarangModal
           initialData={EMPTY_FORM}

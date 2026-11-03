@@ -4,6 +4,7 @@ import connectDB from "@/lib/db";
 import Barang, { IBarang } from "@/models/Barang";
 import { requireRole } from "@/lib/authz";
 import { parseTerms, escapeRegex } from "@/lib/searchTokens";
+import { applySatuanToBody } from "@/lib/satuan";
 
 /**
  * Field yang dibutuhkan picker barang (union dari semua `BarangOption`:
@@ -12,7 +13,7 @@ import { parseTerms, escapeRegex } from "@/lib/searchTokens";
  * untuk form edit) tetap dapat seluruh field.
  */
 const PICKER_FIELDS =
-  "_id kode nama kategori satuanBeli satuanJual isi stok lokasi diskon hasExpired " +
+  "_id kode nama kategori satuanBeli satuanJual isi satuanList stok lokasi diskon hasExpired " +
   "hargaBeli hargaJual hargaJualToko hargaJualPartai hargaJualCabang";
 
 /**
@@ -122,8 +123,9 @@ export async function POST(request: NextRequest) {
 
   try {
     await connectDB();
-    const body = await request.json();
-    const barang = await Barang.create(body);
+    const applied = applySatuanToBody(await request.json());
+    if (!applied.ok) return NextResponse.json({ message: applied.error }, { status: 400 });
+    const barang = await Barang.create(applied.body);
     return NextResponse.json(barang, { status: 201 });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : "Gagal menyimpan data";

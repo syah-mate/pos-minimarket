@@ -7,6 +7,8 @@ import { useDebouncedFetch } from '@/app/hooks/useDebouncedFetch';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
 import { useInfiniteScrollSentinel } from '@/app/hooks/useInfiniteScrollSentinel';
+import SatuanPicker from '@/components/SatuanPicker';
+import { getSatuanList, type SatuanItem } from '@/lib/satuan';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -17,6 +19,7 @@ interface BarangOption {
   satuanBeli: string;
   satuanJual: string;
   isi: number;
+  satuanList?: SatuanItem[];
   hargaBeli: number;
   hargaJual: number;
   hargaJualToko: number;
@@ -123,17 +126,20 @@ function computeRupiah(row: ItemRow) {
 }
 
 /**
- * Satuan yang dipilih sistem saat barang ditambahkan ke form.
+ * Satuan yang dipilih sistem saat barang ditambahkan ke form: satuan terkecil
+ * (isi 1). Harga satuan lain diturunkan sebagai `hargaBeli * isi`, jadi harga
+ * per pcs-nya (lihat `hrgBeliPerPcs`) sama untuk semua satuan.
  *
- * 'jual' = satuanJual, yaitu satuan terkecil (isi selalu 1). Satuan 'beli'
- * berisi `isi` kali satuan ini.
- *
- * Catatan: kriteria "harga per satuan paling kecil" menghasilkan satuan yang sama.
- * Harga satuan 'beli' diturunkan sebagai `hargaBeli * isi`, jadi harga per pcs-nya
- * (lihat `hrgBeliPerPcs`) selalu `hargaBeli` — persis sama dengan satuan 'jual'.
- * Kedua kriteria itu tidak pernah berbeda, jadi dipakai yang terkecil.
+ * `satuanType` tetap disimpan demi kompatibilitas API & laporan:
+ * 'jual' = isi 1, 'beli' = isi > 1 (stok bertambah `qty * isi`).
  */
-const DEFAULT_SATUAN_TYPE: 'jual' | 'beli' = 'jual';
+function defaultSatuan(b: BarangOption): SatuanItem {
+  return getSatuanList(b)[0];
+}
+
+function satuanTypeOf(isi: number): 'jual' | 'beli' {
+  return isi > 1 ? 'beli' : 'jual';
+}
 
 function hrgBeliPerPcs(row: ItemRow) {
   if (row.satuanType === 'beli' && row.isi > 1) return row.hrgBeli / row.isi;
@@ -454,60 +460,6 @@ function BarangPicker({
   );
 }
 
-// ─── Satuan Picker ─────────────────────────────────────────────────────────────
-
-function SatuanPicker({
-  barang,
-  onSelect,
-  onClose,
-}: {
-  barang: BarangOption;
-  onSelect: (type: 'jual' | 'beli') => void;
-  onClose: () => void;
-}) {
-  const options: { type: 'jual' | 'beli'; label: string; hrgBeli: number; isi: number }[] = [
-    { type: 'jual', label: barang.satuanJual, hrgBeli: barang.hargaBeli, isi: 1 },
-  ];
-  if (barang.satuanBeli !== barang.satuanJual || barang.isi > 1) {
-    options.push({ type: 'beli', label: barang.satuanBeli, hrgBeli: barang.hargaBeli * barang.isi, isi: barang.isi });
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="bg-white rounded shadow-xl w-100">
-        <div className="bg-blue-700 text-white px-4 py-2 font-bold text-sm flex justify-between">
-          <span>PILIH SATUAN — {barang.nama}</span>
-          <button onClick={onClose} className="hover:text-red-300">✕</button>
-        </div>
-        <div className="p-4">
-          <table className="w-full text-sm border-collapse">
-            <thead className="bg-blue-600 text-white">
-              <tr>
-                <th className="px-3 py-2 text-left border border-blue-500">SATUAN</th>
-                <th className="px-3 py-2 text-right border border-blue-500">ISI</th>
-                <th className="px-3 py-2 text-right border border-blue-500">HRG BELI / SAT</th>
-              </tr>
-            </thead>
-            <tbody>
-              {options.map(o => (
-                <tr
-                  key={o.type}
-                  className="cursor-pointer hover:bg-blue-100 border-b"
-                  onClick={() => onSelect(o.type)}
-                >
-                  <td className="px-3 py-2 border border-gray-200 font-semibold">{o.label}</td>
-                  <td className="px-3 py-2 border border-gray-200 text-right">{o.isi}</td>
-                  <td className="px-3 py-2 border border-gray-200 text-right">{fmt(o.hrgBeli)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ─── Number Cell (inline editable) ────────────────────────────────────────────
 
 function NumberCell({ value, onChange, onNavigate, bufferStr }: {
@@ -556,7 +508,10 @@ function NumberCell({ value, onChange, onNavigate, bufferStr }: {
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
-const EDITABLE_COLS = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11]; // namaBarang, qty, hrgBeli, hgaToko, pctToko, hrgPartai, pctPartai, hrgCabang, pctCabang, disc
+const EDITABLE_COLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; // namaBarang, satuan, qty, hrgBeli, hgaToko, pctToko, hrgPartai, pctPartai, hrgCabang, pctCabang, disc
+const SATUAN_COL = 2;
+// Kolom yang menerima ketikan angka langsung (tanpa nama barang & satuan).
+const NUMBER_COLS = EDITABLE_COLS.filter(c => c !== 1 && c !== SATUAN_COL);
 
 // ─── Main Component ────────────────────────────────────────────────────────────
 
@@ -652,8 +607,8 @@ export default function BeliPage() {
   const [showSupplierPicker, setShowSupplierPicker] = useState(false);
   const [showKasPicker, setShowKasPicker] = useState(false);
   const [showBarangPicker, setShowBarangPicker] = useState(false);
-  const [showSatuanPicker, setShowSatuanPicker] = useState(false);
-  const [pickerBarang, setPickerBarang] = useState<BarangOption | null>(null);
+  // Pemilih satuan untuk baris yang sudah berisi barang.
+  const [satuanPicker, setSatuanPicker] = useState<{ row: number; barang: BarangOption } | null>(null);
   const [targetRow, setTargetRow] = useState(0);
 
   // Add barang modal
@@ -765,9 +720,10 @@ export default function BeliPage() {
     );
   }
 
-  function applyBarangToRow(idx: number, b: BarangOption, satuanType: 'jual' | 'beli') {
-    const hrgBeli = satuanType === 'beli' ? b.hargaBeli * b.isi : b.hargaBeli;
-    const satuan = satuanType === 'beli' ? b.satuanBeli : b.satuanJual;
+  function applyBarangToRow(idx: number, b: BarangOption, sat: SatuanItem) {
+    const hrgBeli = b.hargaBeli * sat.isi;
+    const satuan = sat.satuan;
+    const satuanType = satuanTypeOf(sat.isi);
     const hrgBeliPcs = b.hargaBeli;
     const hgaToko = b.hargaJualToko || b.hargaJual;
     const hrgPartai = b.hargaJualPartai || b.hargaJual;
@@ -781,7 +737,7 @@ export default function BeliPage() {
           ? {
               ...r,
               barangId: b._id, namaBarang: b.nama, satuan,
-              satuanType, isi: b.isi, qty: r.qty || 1,
+              satuanType, isi: sat.isi, qty: r.qty || 1,
               hrgBeli, hgaToko, pctToko,
               hrgPartai, pctPartai,
               hrgCabang, pctCabang,
@@ -811,10 +767,10 @@ export default function BeliPage() {
     setActiveCol(1);
   }
 
-  function addBarangToForm(idx: number, b: BarangOption, satuanType: 'jual' | 'beli') {
+  function addBarangToForm(idx: number, b: BarangOption, sat: SatuanItem) {
     const current = itemsRef.current;
     const existingIdx = current.findIndex(
-      r => r.barangId === b._id && r.satuanType === satuanType
+      r => r.barangId === b._id && r.satuan === sat.satuan
     );
     if (existingIdx !== -1) {
       const existing = current[existingIdx];
@@ -825,7 +781,7 @@ export default function BeliPage() {
       setScanInput('');
       return;
     }
-    applyBarangToRow(idx, b, satuanType);
+    applyBarangToRow(idx, b, sat);
     setItems(prev => {
       const next = ensureEmptyLastRow(prev);
       setActiveRow(Math.min(idx + 1, next.length - 1));
@@ -848,25 +804,48 @@ export default function BeliPage() {
     setShowKasPicker(false);
   }
 
-  // Satuan dipilih otomatis: selalu satuan terkecil (satuanJual, isi = 1), jadi
-  // user tidak perlu memilih dua kali. Untuk barang bersatuan ganda, satuan masih
-  // bisa diganti kapan saja lewat kolom SATUAN di baris item.
+  // Satuan dipilih otomatis: satuan terkecil (isi = 1), jadi scan barang tetap
+  // cepat. Satuan bisa diganti lewat kolom SATUAN (panah ke kolom itu lalu
+  // Enter, atau klik).
   function handleSelectBarang(b: BarangOption) {
     setShowBarangPicker(false);
-    addBarangToForm(targetRow, b, DEFAULT_SATUAN_TYPE);
+    addBarangToForm(targetRow, b, defaultSatuan(b));
   }
 
   // Exact match from barcode scan
   function handleBarangExactMatch(idx: number, b: BarangOption) {
     setScanInput('');
-    addBarangToForm(idx, b, DEFAULT_SATUAN_TYPE);
+    addBarangToForm(idx, b, defaultSatuan(b));
   }
 
-  function handleSelectSatuan(type: 'jual' | 'beli') {
-    if (!pickerBarang) return;
-    addBarangToForm(targetRow, pickerBarang, type);
-    setShowSatuanPicker(false);
-    setPickerBarang(null);
+  // Buka pemilih satuan untuk baris `idx`. Data barang diambil ulang supaya
+  // daftar satuan selalu yang terbaru dari master.
+  async function openSatuanPicker(idx: number) {
+    const row = itemsRef.current[idx];
+    if (!row?.barangId) return;
+    commitBuffer();
+    setActiveRow(idx); setActiveCol(SATUAN_COL);
+    const res = await fetch(`/api/barang/${row.barangId}`);
+    if (!res.ok) return;
+    const b: BarangOption = await res.json();
+    setSatuanPicker({ row: idx, barang: b });
+  }
+
+  // Ganti satuan baris yang sudah ada. Qty, diskon & harga jual (per pcs) yang
+  // sudah diubah user dipertahankan; harga beli dikonversi lewat harga per pcs.
+  function handleSelectSatuan(sat: SatuanItem) {
+    const picker = satuanPicker;
+    setSatuanPicker(null);
+    if (!picker) return;
+    const row = itemsRef.current[picker.row];
+    if (!row?.barangId || row.satuan === sat.satuan) return;
+    const hrgPcs = hrgBeliPerPcs(row);
+    updateItem(picker.row, {
+      satuan: sat.satuan,
+      isi: sat.isi,
+      satuanType: satuanTypeOf(sat.isi),
+      hrgBeli: Math.round(hrgPcs * sat.isi),
+    });
   }
 
   // ── Add barang handler ──────────────────────────────────────────────────
@@ -1007,6 +986,8 @@ export default function BeliPage() {
           commitBuffer();
           setTargetRow(activeRow);
           setShowBarangPicker(true);
+        } else if (activeCol === SATUAN_COL) {
+          openSatuanPicker(activeRow);
         } else {
           commitBuffer();
         }
@@ -1032,7 +1013,7 @@ export default function BeliPage() {
         return;
       }
 
-      if (/^[0-9.]$/.test(e.key) && EDITABLE_COLS.slice(1).includes(activeCol)) {
+      if (/^[0-9.]$/.test(e.key) && NUMBER_COLS.includes(activeCol)) {
         e.preventDefault();
         const row = itemsRef.current[activeRow];
         if (!row?.barangId) return;
@@ -1398,22 +1379,15 @@ export default function BeliPage() {
                         />
                       </td>
 
-                      {/* SATUAN */}
-                      <td className="border-r border-gray-200 p-0">
-                        <input
-                          value={row.satuan}
-                          readOnly
-                          title={row.barangId ? 'Klik untuk ganti satuan' : undefined}
-                          onFocus={() => { setActiveRow(idx); setActiveCol(1); }}
-                          onClick={() => {
-                            if (!row.barangId) return;
-                            setTargetRow(idx); setActiveRow(idx);
-                            fetch(`/api/barang/${row.barangId}`)
-                              .then(r => r.json())
-                              .then(b => { setPickerBarang(b); setShowSatuanPicker(true); });
-                          }}
-                          className="w-full px-2 py-0.5 bg-transparent text-xs cursor-pointer outline-none"
-                        />
+                      {/* SATUAN — sengaja bukan <input>, supaya panah kiri/kanan tetap
+                          ditangani navigasi grid. Enter / klik membuka pemilih satuan. */}
+                      <td
+                        className={`border-r border-gray-200 px-2 py-0.5 whitespace-nowrap ${row.barangId ? 'cursor-pointer' : ''} ${isActiveRow && activeCol === SATUAN_COL ? 'ring-2 ring-orange-400 bg-yellow-100' : ''}`}
+                        title={row.barangId ? 'Enter / klik untuk ganti satuan' : undefined}
+                        onClick={e => { e.stopPropagation(); if (row.barangId) openSatuanPicker(idx); }}
+                      >
+                        {row.satuan}
+                        {row.isi > 1 && <span className="text-gray-400"> ({row.isi})</span>}
                       </td>
 
                       {/* QTY */}
@@ -1633,11 +1607,15 @@ export default function BeliPage() {
           refreshKey={barangRefreshKey}
         />
       )}
-      {showSatuanPicker && pickerBarang && (
+      {satuanPicker && (
         <SatuanPicker
-          barang={pickerBarang}
+          namaBarang={satuanPicker.barang.nama}
+          satuanList={getSatuanList(satuanPicker.barang)}
+          current={items[satuanPicker.row]?.satuan}
+          hargaLabel="HRG BELI / SAT"
+          hargaPerPcs={items[satuanPicker.row] ? hrgBeliPerPcs(items[satuanPicker.row]) : satuanPicker.barang.hargaBeli}
           onSelect={handleSelectSatuan}
-          onClose={() => { setShowSatuanPicker(false); setPickerBarang(null); }}
+          onClose={() => setSatuanPicker(null)}
         />
       )}
       {showAddBarangModal && (

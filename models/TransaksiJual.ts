@@ -6,6 +6,8 @@ export interface IItemJual {
   barangId: string;
   namaBarang: string;
   satuan: string;
+  /** Isi satuan dalam satuan terkecil (1 = satuan terkecil). */
+  isi: number;
   stok: number;
   lokasi: string;
   qty: number;
@@ -51,6 +53,7 @@ const ItemJualSchema = new Schema<IItemJual>(
     barangId:   { type: String, default: '' },
     namaBarang: { type: String, default: '' },
     satuan:     { type: String, default: '' },
+    isi:        { type: Number, default: 1, min: 1 },
     stok:       { type: Number, default: 0 },
     lokasi:     { type: String, default: '' },
     qty:        { type: Number, default: 0 },

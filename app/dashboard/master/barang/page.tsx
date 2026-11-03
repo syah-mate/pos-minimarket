@@ -5,6 +5,7 @@ import { useDebouncedValue } from '@/app/hooks/useDebouncedValue';
 import { useRouter } from 'next/navigation';
 import BarangModal, { BarangInput, EMPTY_FORM } from '@/components/BarangModal';
 import ImportModal from '@/components/ImportModal';
+import { getSatuanList, type SatuanItem } from '@/lib/satuan';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -20,6 +21,7 @@ interface IBarang {
   satuanBeli: string;
   satuanJual: string;
   isi: number;
+  satuanList?: SatuanItem[];
   hargaBeli: number;
   hargaJual: number;
   hargaJualToko: number;
@@ -48,8 +50,7 @@ const TABLE_COLS = [
   { key: 'hargaJualPartai', label: 'HRG JUAL PARTAI',  cls: 'min-w-28 text-right' },
   { key: 'hargaJualCabang', label: 'HRG JUAL CABANG',  cls: 'min-w-28 text-right' },
   { key: 'stok',        label: 'STOK',         cls: 'min-w-28' },
-  { key: 'satuanBeli',  label: 'SAT BELI',     cls: 'min-w-20' },
-  { key: 'isi',         label: 'ISI',          cls: 'min-w-12 text-right' },
+  { key: 'satuanList',  label: 'SATUAN',       cls: 'min-w-40' },
   { key: 'lokasi',      label: 'LOKASI',       cls: 'min-w-20' },
   { key: 'supplier',    label: 'SUPPLIER',     cls: 'min-w-36' },
   { key: 'tglBeli',     label: 'TGL BELI',     cls: 'min-w-32' },
@@ -89,6 +90,7 @@ function barangToForm(b: IBarang): BarangInput {
     kategori: b.kategori, subKategori: b.subKategori,
     hasExpired: b.hasExpired, expired: toDateInput(b.expired),
     satuanBeli: b.satuanBeli, satuanJual: b.satuanJual, isi: b.isi,
+    satuanList: getSatuanList(b),
     hargaBeli: b.hargaBeli ?? 0,
     hargaJualToko: b.hargaJualToko ?? b.hargaJual ?? 0, hargaJualPartai: b.hargaJualPartai ?? 0, hargaJualCabang: b.hargaJualCabang ?? 0,
     stok: b.stok ?? 0,
@@ -281,6 +283,8 @@ export default function BarangPage() {
               list.map((b, i) => {
                 const isSelected = selected?._id === b._id;
                 const status = stokStatus(b.stok, b.stokMinimum, b.stokMaksimum);
+                const satuanList = getSatuanList(b);
+                const satKecil = satuanList[0].satuan;
                 return (
                   <tr
                     key={b._id}
@@ -305,17 +309,18 @@ export default function BarangPage() {
                     <td className="px-2 py-1 border-r border-gray-100 text-right tabular-nums">{fmt(b.hargaJualCabang)}</td>
                     <td className="px-2 py-1 border-r border-gray-100 font-medium whitespace-nowrap">
                       {status === 'kurang' && (
-                        <span className="text-red-600">↓ {b.stok > 0 ? `${b.stok} ${b.satuanBeli}` : b.satuanBeli}</span>
+                        <span className="text-red-600">↓ {b.stok > 0 ? `${b.stok} ${satKecil}` : satKecil}</span>
                       )}
                       {status === 'lebih' && (
-                        <span className="text-orange-500">↑ {b.stok} {b.satuanBeli}</span>
+                        <span className="text-orange-500">↑ {b.stok} {satKecil}</span>
                       )}
                       {status === 'normal' && (
-                        <span className="text-green-600">→ {b.stok > 0 ? `${b.stok} ${b.satuanBeli}` : ''}</span>
+                        <span className="text-green-600">→ {b.stok > 0 ? `${b.stok} ${satKecil}` : ''}</span>
                       )}
                     </td>
-                    <td className="px-2 py-1 border-r border-gray-100">{b.satuanBeli}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-right tabular-nums">{b.isi}</td>
+                    <td className="px-2 py-1 border-r border-gray-100 whitespace-nowrap">
+                      {satuanList.map((s) => (s.isi === 1 ? s.satuan : `${s.satuan} (${s.isi})`)).join(', ')}
+                    </td>
                     <td className="px-2 py-1 border-r border-gray-100 text-gray-500">{b.lokasi}</td>
                     <td className="px-2 py-1 border-r border-gray-100 text-gray-600 whitespace-nowrap">{b.supplier}</td>
                     <td className="px-2 py-1 text-gray-500 whitespace-nowrap">{fmtDate(b.tglBeli)}</td>

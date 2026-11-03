@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback } from 'react';
 import jsPDF from 'jspdf';
-import { fetchAllPages } from '@/lib/apiList';
+import { useKategoriBarang } from '@/app/hooks/useKategoriBarang';
 
 // ─── Identitas perusahaan pada kop laporan ────────────────────────────────────
 const PERUSAHAAN = {
@@ -88,10 +88,12 @@ export default function LaporanStokPage() {
   const [harga, setHarga] = useState<HargaKey>('beli');
   const [tglCetak, setTglCetak] = useState(todayStr());
 
-  const [barang, setBarang] = useState<BarangStok[]>([]);
-  const [memuatOpsi, setMemuatOpsi] = useState(true);
+  // Dropdown kategori: satu query distinct ringan. Data barang baru diambil saat
+  // "Tampilkan", sudah difilter di server (/api/laporan/stok).
+  const { opsiKategori, memuat: memuatOpsi, error: errorOpsi } = useKategoriBarang();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [errorLaporan, setError] = useState('');
+  const error = errorLaporan || errorOpsi;
   const [empty, setEmpty] = useState(false);
   const [pdfUrl, setPdfUrl] = useState('');
 
@@ -103,34 +105,6 @@ export default function LaporanStokPage() {
     });
   }, []);
 
-  /** Master barang: dipakai untuk isi dropdown sekaligus sumber baris laporan. */
-  const muatBarang = useCallback(
-    () => fetchAllPages<BarangStok>('/api/barang?fields=stok', undefined, 200, 200),
-    []
-  );
-
-  useEffect(() => {
-    let batal = false;
-    const jalan = async () => {
-      try {
-        const rows = await muatBarang();
-        if (!batal) setBarang(rows);
-      } catch (err: unknown) {
-        if (!batal) setError(err instanceof Error ? err.message : 'Gagal memuat data barang');
-      } finally {
-        if (!batal) setMemuatOpsi(false);
-      }
-    };
-    void jalan();
-    return () => { batal = true; };
-  }, [muatBarang]);
-
-  // Opsi diambil dari nilai yang benar-benar ada di master barang, supaya setiap
-  // pilihan dijamin mengembalikan baris.
-  const opsiKategori = useMemo(
-    () => Array.from(new Set(barang.map((b) => (b.kategori || '').trim()).filter(Boolean))).sort(),
-    [barang]
-  );
 
   const buildPdf = useCallback(
     (rows: BarangStok[]) => {
@@ -311,13 +285,18 @@ export default function LaporanStokPage() {
     setError('');
     setEmpty(false);
     try {
-      // Ambil ulang supaya stok yang dicetak adalah kondisi terkini.
-      const semua = await muatBarang();
-      setBarang(semua);
+      // Satu request, difilter di server; selalu kondisi stok terkini.
+      const params = new URLSearchParams();
+      if (kategori !== SEMUA) params.set('kategori', kategori);
+      params.set('kosong', ikutKosong === 'ya' ? 'ya' : 'tidak');
+      const res = await fetch(`/api/laporan/stok?${params.toString()}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || `HTTP ${res.status}`);
+      }
+      const { data } = (await res.json()) as { data: BarangStok[] };
 
-      const rows = semua
-        .filter((b) => kategori === SEMUA || (b.kategori || '').trim() === kategori)
-        .filter((b) => ikutKosong === 'ya' || (b.stok || 0) !== 0)
+      const rows = (data || [])
         .sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
 
       if (rows.length === 0) {
@@ -333,7 +312,7 @@ export default function LaporanStokPage() {
     } finally {
       setLoading(false);
     }
-  }, [muatBarang, kategori, ikutKosong, buildPdf, replacePdfUrl]);
+  }, [kategori, ikutKosong, buildPdf, replacePdfUrl]);
 
   const inputCls =
     'w-full border border-gray-300 rounded px-3 py-2 text-sm focus:ring-2 focus:ring-blue-400 focus:outline-none';

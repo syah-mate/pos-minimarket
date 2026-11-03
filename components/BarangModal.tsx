@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { validateSatuanList, type SatuanItem } from '@/lib/satuan';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -15,6 +16,8 @@ export interface BarangInput {
   satuanBeli: string;
   satuanJual: string;
   isi: number;
+  /** Satuan bertingkat; baris pertama = satuan terkecil (isi 1). */
+  satuanList: SatuanItem[];
   hargaBeli: number;
   hargaJualToko: number;
   hargaJualPartai: number;
@@ -45,7 +48,7 @@ export const SATUAN_LIST = [
 export const EMPTY_FORM: BarangInput = {
   kode: '', barcode: '', nama: '', kategori: '', subKategori: '',
   hasExpired: false, expired: '', satuanBeli: 'PCS', satuanJual: 'PCS',
-  isi: 1, hargaBeli: 0, hargaJualToko: 0, hargaJualPartai: 0, hargaJualCabang: 0, stok: 0,
+  isi: 1, satuanList: [{ satuan: 'PCS', isi: 1 }], hargaBeli: 0, hargaJualToko: 0, hargaJualPartai: 0, hargaJualCabang: 0, stok: 0,
   stokMinimum: 0, stokMaksimum: 0, lokasi: '', diskon: 0,
   pointMember: 0, pointKaryawan: 0, tglBeli: '', supplier: '',
 };
@@ -61,6 +64,7 @@ interface ModalProps {
 
 export default function BarangModal({ initialData, onClose, onSave, saving }: ModalProps) {
   const [form, setForm] = useState<BarangInput>(initialData);
+  const [satuanError, setSatuanError] = useState('');
 
   function set<K extends keyof BarangInput>(field: K, value: BarangInput[K]) {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -75,9 +79,51 @@ export default function BarangModal({ initialData, onClose, onSave, saving }: Mo
     ? `Edit Barang  Kode : ${initialData.kode}, Nama : ${initialData.nama}`
     : 'Tambah Barang Baru';
 
+  // ── Satuan bertingkat ─────────────────────────────────────────────────────
+  // Baris pertama selalu satuan terkecil dengan isi terkunci 1. Isi baris lain
+  // dihitung dalam satuan terkecil (mis. DOS isi 40 = 40 PCS).
+  function setSatuanRow(idx: number, patch: Partial<SatuanItem>) {
+    setSatuanError('');
+    setForm((prev) => ({
+      ...prev,
+      satuanList: prev.satuanList.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+    }));
+  }
+
+  function addSatuanRow() {
+    setSatuanError('');
+    setForm((prev) => {
+      const used = new Set(prev.satuanList.map((s) => s.satuan));
+      const next = SATUAN_LIST.find((s) => !used.has(s)) ?? '';
+      const maxIsi = Math.max(...prev.satuanList.map((s) => s.isi));
+      return { ...prev, satuanList: [...prev.satuanList, { satuan: next, isi: Math.max(2, maxIsi * 2) }] };
+    });
+  }
+
+  function removeSatuanRow(idx: number) {
+    if (idx === 0) return;
+    setSatuanError('');
+    setForm((prev) => ({ ...prev, satuanList: prev.satuanList.filter((_, i) => i !== idx) }));
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    await onSave(form);
+    const list = form.satuanList.map((s, i) => ({
+      satuan: s.satuan.trim().toUpperCase(),
+      isi: i === 0 ? 1 : Number(s.isi),
+    }));
+    const err = validateSatuanList(list);
+    if (err) { setSatuanError(err); return; }
+    // Field lama ikut dikirim konsisten; server juga menyinkronkannya.
+    const sorted = [...list].sort((a, z) => a.isi - z.isi);
+    const besar = sorted[sorted.length - 1];
+    await onSave({
+      ...form,
+      satuanList: sorted,
+      satuanJual: sorted[0].satuan,
+      satuanBeli: besar.satuan,
+      isi: besar.isi,
+    });
   }
 
   return (
@@ -144,24 +190,72 @@ export default function BarangModal({ initialData, onClose, onSave, saving }: Mo
             <div className="grid grid-cols-2 gap-3">
               <fieldset className="border border-gray-300 rounded px-3 pb-3 pt-1">
                 <legend className="text-xs font-semibold text-gray-600 px-1">-Satuan dan Isi-</legend>
-                <div className="space-y-2">
-                  <div>
-                    <label className={lbl}>Satuan Beli</label>
-                    <select className={inp} value={form.satuanBeli} onChange={(e) => set('satuanBeli', e.target.value)}>
-                      {SATUAN_LIST.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className={lbl}>Satuan Jual</label>
-                    <select className={inp} value={form.satuanJual} onChange={(e) => set('satuanJual', e.target.value)}>
-                      {SATUAN_LIST.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className={lbl}>Isi</label>
-                    <input type="number" min="1" className={inp} value={form.isi} onChange={(e) => set('isi', +e.target.value)} />
-                  </div>
-                </div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-gray-600">
+                      <th className="text-left font-normal pb-0.5">Satuan</th>
+                      <th className="text-left font-normal pb-0.5 w-20">Isi</th>
+                      <th className="w-6" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {form.satuanList.map((s, i) => (
+                      <tr key={i}>
+                        <td className="pr-1 pb-1">
+                          <input
+                            className={inp}
+                            list="satuan-options"
+                            value={s.satuan}
+                            onChange={(e) => setSatuanRow(i, { satuan: e.target.value.toUpperCase() })}
+                            required
+                          />
+                        </td>
+                        <td className="pr-1 pb-1">
+                          {i === 0 ? (
+                            <input className={`${inp} bg-gray-100 text-gray-500`} value={1} readOnly tabIndex={-1} title="Satuan terkecil selalu ber-isi 1" />
+                          ) : (
+                            <input
+                              type="number"
+                              min="2"
+                              step="any"
+                              className={inp}
+                              value={s.isi}
+                              onChange={(e) => setSatuanRow(i, { isi: +e.target.value })}
+                              required
+                            />
+                          )}
+                        </td>
+                        <td className="pb-1 text-center">
+                          {i > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => removeSatuanRow(i)}
+                              className="text-red-500 hover:text-red-700 px-1"
+                              title="Hapus satuan"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <datalist id="satuan-options">
+                  {SATUAN_LIST.map((s) => <option key={s} value={s} />)}
+                </datalist>
+                <button
+                  type="button"
+                  onClick={addSatuanRow}
+                  className="mt-1 text-xs text-blue-600 hover:text-blue-800 font-medium"
+                >
+                  + Tambah satuan
+                </button>
+                <p className="mt-1 text-[11px] text-gray-500 leading-snug">
+                  Baris pertama = satuan terkecil (isi 1, stok dihitung dalam satuan ini).
+                  Isi satuan lain dalam satuan terkecil, mis. DOS isi 40 = 40 {form.satuanList[0]?.satuan || 'PCS'}.
+                </p>
+                {satuanError && <p className="mt-1 text-xs text-red-600">{satuanError}</p>}
               </fieldset>
 
               <fieldset className="border border-gray-300 rounded px-3 pb-3 pt-1">
