@@ -8,10 +8,10 @@ import { useDebouncedFetch } from '@/app/hooks/useDebouncedFetch';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
 import { useInfiniteScrollSentinel } from '@/app/hooks/useInfiniteScrollSentinel';
-import { printReceipt } from '@/lib/printer';
+import ReceiptPdfViewer from '@/components/ReceiptPdfViewer';
 import SatuanPicker from '@/components/SatuanPicker';
 import { getSatuanList, type SatuanItem } from '@/lib/satuan';
-import type { ReceiptData } from '@/types/electron';
+import type { ReceiptData } from '@/types/receipt';
 import { FiPrinter } from 'react-icons/fi';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -571,6 +571,67 @@ const NUMBER_COLS = EDITABLE_COLS.filter(c => c !== 1 && c !== SATUAN_COL);
 const receiptItemName = (nama: string, satuan: string, isi: number) =>
   isi > 1 && satuan ? `${nama} (${satuan})` : nama;
 
+const RECEIPT_DATE_FMT: Intl.DateTimeFormatOptions = {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+};
+
+interface ReceiptSourceDoc {
+  refNo?: string;
+  tanggal?: string;
+  createdAt?: string;
+  spg?: string;
+  operator?: string;
+  pelangganNama?: string;
+  pembayaran?: string;
+  items?: { namaBarang: string; satuan?: string; isi?: number; qty: number; harga: number; subtotal: number }[];
+  subtotal?: number;
+  disc?: number;
+  ppn?: number;
+  grandTotal?: number;
+  piutang?: number;
+  lunasPiutang?: number;
+}
+
+// Bangun data struk dari dokumen transaksi tersimpan (respons simpan atau
+// GET /api/transaksi-jual/:id). Tanggal transaksi disimpan tanpa jam, jadi
+// jam diambil dari createdAt.
+function receiptFromDoc(doc: ReceiptSourceDoc): ReceiptData {
+  const items = doc.items || [];
+  const sub = Number(doc.subtotal ?? items.reduce((s, it) => s + Number(it.subtotal || 0), 0));
+  const discAmt = Math.round(sub * (Number(doc.disc || 0) / 100));
+  const afterDisc = sub - discAmt;
+  const ppnAmt = Math.round(afterDisc * (Number(doc.ppn || 0) / 100));
+  const total = Math.round(Number(doc.grandTotal ?? afterDisc + ppnAmt));
+
+  const when = new Date(doc.tanggal || doc.createdAt || Date.now());
+  if (doc.createdAt && when.getHours() === 0 && when.getMinutes() === 0) {
+    const c = new Date(doc.createdAt);
+    when.setHours(c.getHours(), c.getMinutes());
+  }
+
+  const isKredit = !!doc.pembayaran && doc.pembayaran !== 'Cash';
+  const remaining = isKredit
+    ? Math.max(0, Math.round(Number(doc.piutang ?? total) - Number(doc.lunasPiutang || 0)))
+    : 0;
+
+  return {
+    invoiceNo: doc.refNo,
+    date: when.toLocaleString('id-ID', RECEIPT_DATE_FMT),
+    cashier: doc.spg || doc.operator || 'admin',
+    customer: doc.pelangganNama || undefined,
+    items: items.map(it => ({
+      name: receiptItemName(it.namaBarang, it.satuan || '', it.isi || 1),
+      qty: it.qty, price: it.harga, total: it.subtotal,
+    })),
+    subtotal: sub,
+    discount: discAmt,
+    tax: ppnAmt,
+    total,
+    remaining,
+    status: remaining > 0 ? 'Hutang' : 'Lunas',
+  };
+}
+
 // ─── Main Component ────────────────────────────────────────────────────────────
 
 interface JualBaseProps {
@@ -608,13 +669,9 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const [ppn, setPpn] = useState(0);
   const [cetakNota, setCetakNota] = useState(true);
 
-  // Cetak-ulang: struk yang gagal dicetak disimpan agar bisa dicetak ulang
-  // tanpa menyimpan/membuat transaksi lagi (transaksi sudah tersimpan).
-  const [printFail, setPrintFail] = useState<{ payload: ReceiptData; message: string } | null>(null);
-  const [reprinting, setReprinting] = useState(false);
-
-  // Detail struk: pratinjau + cetak ulang transaksi tersimpan dari daftar.
-  const [detailReceipt, setDetailReceipt] = useState<{ payload: ReceiptData; loading?: boolean; error?: string; printing?: boolean } | null>(null);
+  // Struk yang sedang ditampilkan di PDF viewer (setelah simpan / dari daftar).
+  const [receipt, setReceipt] = useState<{ data: ReceiptData | null; loading?: boolean; error?: string } | null>(null);
+  const closeReceipt = useCallback(() => setReceipt(null), []);
 
   // Cabang
   const [cabangId, setCabangId] = useState('');
@@ -961,32 +1018,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       const data = text ? JSON.parse(text) : {};
       if (!res.ok) { setError(data.error || 'Gagal menyimpan.'); return; }
 
-      // Cetak struk: Electron via IPC (ESC/POS), browser via print() — tanpa
-      // dialog bila Chrome dibuka dengan --kiosk-printing. Kegagalan cetak TIDAK
-      // membatalkan transaksi yang sudah tersimpan — struk disimpan agar bisa
-      // dicetak ulang lewat modal (tanpa membuat transaksi baru).
-      if (cetakNota) {
-        const payload: ReceiptData = {
-          invoiceNo: data.refNo || refNo,
-          date: new Date().toLocaleString('id-ID'),
-          cashier: spg || body.operator,
-          items: validItems.map(r => ({
-            name: receiptItemName(r.namaBarang, r.satuan, r.isi),
-            qty: r.qty,
-            price: r.harga,
-            total: r.subtotal,
-          })),
-          subtotal,
-          discount: Math.round(discAmount),
-          tax: Math.round(ppnAmount),
-          total: Math.round(grandTotal),
-        };
-        try {
-          await printReceipt(payload);
-        } catch (e) {
-          setPrintFail({ payload, message: (e as Error).message });
-        }
-      }
+      // Tampilkan struk sebagai PDF 80mm; cetak lewat PDF viewer.
+      if (cetakNota) setReceipt({ data: receiptFromDoc(data) });
 
       setShowForm(false); setEditId(null); fetchList();
     } finally {
@@ -994,62 +1027,17 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     }
   }
 
-  // Cetak ulang struk yang tersimpan. TIDAK memanggil handleSave — transaksi
-  // sudah ada di database, ini hanya mengirim ulang byte ESC/POS ke printer.
-  async function handleReprint() {
-    if (!printFail) return;
-    setReprinting(true);
-    try {
-      await printReceipt(printFail.payload);
-      setPrintFail(null);
-    } catch (e) {
-      setPrintFail({ payload: printFail.payload, message: (e as Error).message });
-    } finally {
-      setReprinting(false);
-    }
-  }
-
-  // Buka pratinjau struk transaksi tersimpan (dari daftar). Membangun ReceiptData
-  // dari dokumen, TIDAK mengubah/menyimpan transaksi.
+  // Buka struk transaksi tersimpan (dari daftar) di PDF viewer. Hanya membaca
+  // dokumen, TIDAK mengubah/menyimpan transaksi.
   async function openReceiptDetail(id: string) {
-    setDetailReceipt({ payload: { items: [] }, loading: true });
+    setReceipt({ data: null, loading: true });
     try {
       const res = await fetch(`/api/transaksi-jual/${id}`);
       const doc = await res.json();
-      const sub = Number(doc.subtotal ?? (doc.items || []).reduce((s: number, it: { subtotal?: number }) => s + Number(it.subtotal || 0), 0));
-      const discPct = Number(doc.disc || 0);
-      const ppnPct = Number(doc.ppn || 0);
-      const discAmt = Math.round(sub * (discPct / 100));
-      const afterDisc = sub - discAmt;
-      const ppnAmt = Math.round(afterDisc * (ppnPct / 100));
-      const total = Number(doc.grandTotal ?? afterDisc + ppnAmt);
-      const payload: ReceiptData = {
-        invoiceNo: doc.refNo,
-        date: new Date(doc.tanggal).toLocaleString('id-ID'),
-        cashier: doc.spg || doc.operator || 'admin',
-        items: (doc.items || []).map((it: { namaBarang: string; satuan?: string; isi?: number; qty: number; harga: number; subtotal: number }) => ({
-          name: receiptItemName(it.namaBarang, it.satuan || '', it.isi || 1),
-          qty: it.qty, price: it.harga, total: it.subtotal,
-        })),
-        subtotal: sub,
-        discount: discAmt,
-        tax: ppnAmt,
-        total,
-      };
-      setDetailReceipt({ payload });
+      if (!res.ok) throw new Error(doc.error || 'Gagal memuat transaksi.');
+      setReceipt({ data: receiptFromDoc(doc) });
     } catch (e) {
-      setDetailReceipt({ payload: { items: [] }, error: (e as Error).message });
-    }
-  }
-
-  async function handlePrintDetail() {
-    if (!detailReceipt) return;
-    setDetailReceipt(d => d && { ...d, printing: true, error: undefined });
-    try {
-      await printReceipt(detailReceipt.payload);
-      setDetailReceipt(null);
-    } catch (e) {
-      setDetailReceipt(d => d && { ...d, printing: false, error: (e as Error).message });
+      setReceipt({ data: null, error: (e as Error).message });
     }
   }
 
@@ -1663,99 +1651,15 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         />
       )}
 
-      {/* ── CETAK ULANG STRUK ────────────────────────────────────────────── */}
-      {printFail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-full max-w-sm rounded-lg bg-white p-5 shadow-xl">
-            <h3 className="mb-1 text-base font-semibold text-gray-800">Struk gagal dicetak</h3>
-            <p className="text-sm text-gray-600">
-              Transaksi berhasil disimpan, tetapi struk gagal dicetak.
-            </p>
-            <p className="mt-2 text-xs text-gray-500">{printFail.message}</p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPrintFail(null)}
-                disabled={reprinting}
-                className="rounded border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-              >
-                OK
-              </button>
-              <button
-                type="button"
-                onClick={handleReprint}
-                disabled={reprinting}
-                className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {reprinting ? 'Mencetak…' : 'Cetak Ulang'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── DETAIL / CETAK ULANG STRUK ───────────────────────────────────── */}
-      {detailReceipt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-full max-w-xs rounded-lg bg-white p-4 shadow-xl">
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-base font-semibold text-gray-800">Detail Struk</h3>
-              <button type="button" onClick={() => setDetailReceipt(null)} className="text-gray-400 hover:text-gray-600">✕</button>
-            </div>
-
-            {detailReceipt.loading ? (
-              <p className="py-8 text-center text-sm text-gray-500">Memuat…</p>
-            ) : (
-              <>
-                <div className="max-h-80 overflow-y-auto rounded border border-gray-200 bg-gray-50 p-3 font-mono text-[11px] leading-tight text-gray-800">
-                  <div className="text-center font-semibold">{detailReceipt.payload.invoiceNo}</div>
-                  <div className="text-center text-gray-500">{detailReceipt.payload.date}</div>
-                  <div className="my-1 border-t border-dashed border-gray-300" />
-                  {detailReceipt.payload.items.map((it, i) => (
-                    <div key={i} className="mb-0.5">
-                      <div>{it.name}</div>
-                      <div className="flex justify-between">
-                        <span>{it.qty} x {fmt(it.price)}</span>
-                        <span>{fmt(it.total)}</span>
-                      </div>
-                    </div>
-                  ))}
-                  <div className="my-1 border-t border-dashed border-gray-300" />
-                  {!!detailReceipt.payload.discount && (
-                    <div className="flex justify-between"><span>Diskon</span><span>-{fmt(detailReceipt.payload.discount)}</span></div>
-                  )}
-                  {!!detailReceipt.payload.tax && (
-                    <div className="flex justify-between"><span>PPN</span><span>{fmt(detailReceipt.payload.tax)}</span></div>
-                  )}
-                  <div className="flex justify-between font-semibold"><span>TOTAL</span><span>{fmt(detailReceipt.payload.total || 0)}</span></div>
-                </div>
-
-                {detailReceipt.error && (
-                  <p className="mt-2 text-xs text-red-600">{detailReceipt.error}</p>
-                )}
-
-                <div className="mt-3 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDetailReceipt(null)}
-                    disabled={detailReceipt.printing}
-                    className="rounded border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                  >
-                    Tutup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePrintDetail}
-                    disabled={detailReceipt.printing}
-                    className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-                  >
-                    {detailReceipt.printing ? 'Mencetak…' : 'Cetak Struk'}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+      {/* ── STRUK (PDF 80mm) ─────────────────────────────────────────────── */}
+      {receipt && (
+        <ReceiptPdfViewer
+          data={receipt.data}
+          loading={receipt.loading}
+          error={receipt.error}
+          title={receipt.data?.invoiceNo ? `Struk ${receipt.data.invoiceNo}` : 'Struk'}
+          onClose={closeReceipt}
+        />
       )}
     </>
   );

@@ -1,7 +1,6 @@
-const { app, BrowserWindow, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, shell } = require("electron");
 const path = require("path");
 const { startNextServer, loadAppEnv } = require("./server");
-const printer = require("./printer");
 
 const isDev = !app.isPackaged;
 
@@ -15,9 +14,11 @@ async function createWindow() {
     show: false,
     icon: path.join(__dirname, process.platform === "win32" ? "icon.ico" : "icon.png"),
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      // Diperlukan agar PDF viewer bawaan (Chromium) bisa tampil di dalam
+      // iframe — struk/nota ditampilkan sebagai PDF 80mm.
+      plugins: true,
     },
   });
 
@@ -33,8 +34,7 @@ async function createWindow() {
     stopServer = await startNextServer(PORT);
   }
 
-  // preload membuka akses printer ke halaman, jadi jendela ini hanya boleh
-  // berada di origin aplikasi; link lain dibuka di browser biasa.
+  // Jendela ini hanya untuk origin aplikasi; link lain dibuka di browser biasa.
   const appOrigin = new URL(url).origin;
   const isAppUrl = (target) => {
     try {
@@ -90,58 +90,4 @@ app.on("activate", () => {
 
 app.on("before-quit", () => {
   if (stopServer) stopServer();
-});
-
-// Normalize any thrown printer error into a structured result the renderer can
-// map to a friendly Indonesian message. Never leak a raw IPC "Error invoking
-// remote method" string to the UI.
-function toErrorResult(e) {
-  const code = e && e.code ? e.code : "PRINT_FAILED";
-  const message = e && e.message ? e.message : String(e);
-  console.error("[Printer] error", code, message);
-  return { error: message, code };
-}
-
-ipcMain.handle("printer:print-receipt", async (_event, payload) => {
-  try {
-    return await printer.printReceipt(payload);
-  } catch (e) {
-    return toErrorResult(e);
-  }
-});
-
-ipcMain.handle("printer:test", async () => {
-  try {
-    return await printer.testPrint();
-  } catch (e) {
-    return toErrorResult(e);
-  }
-});
-
-ipcMain.handle("printer:test-bluetooth", async () => {
-  try {
-    return await printer.testBluetooth();
-  } catch (e) {
-    return toErrorResult(e);
-  }
-});
-
-ipcMain.handle("printer:scan-bluetooth", async () => {
-  try {
-    return await printer.scanBluetooth();
-  } catch (e) {
-    return toErrorResult(e);
-  }
-});
-
-ipcMain.handle("printer:get-config", async () => {
-  try {
-    return printer.getConfig();
-  } catch (e) {
-    return toErrorResult(e);
-  }
-});
-
-ipcMain.handle("printer:list", async () => {
-  return printer.listPrinters();
 });

@@ -21,8 +21,8 @@ function loadEnvFile(file) {
   return out;
 }
 
-// Mengisi process.env dari file env agar main process (mis. header struk di
-// printer.js) memakai konfigurasi yang sama dengan Next server. Env yang sudah
+// Mengisi process.env dari file env agar main process (mis. POS_APP_URL)
+// memakai konfigurasi yang sama dengan Next server. Env yang sudah
 // ada tidak ditimpa — sama seperti precedence lama di startNextServer.
 function loadAppEnv() {
   const root = path.join(__dirname, "..");
