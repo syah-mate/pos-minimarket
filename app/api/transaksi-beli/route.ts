@@ -4,6 +4,7 @@ import connectDB from '@/lib/db';
 import TransaksiBeli from '@/models/TransaksiBeli';
 import Barang from '@/models/Barang';
 import Supplier from '@/models/Supplier';
+import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 import { parsePaging, pagedJson } from '@/lib/paging';
 
@@ -55,8 +56,9 @@ export async function GET(req: NextRequest) {
   if (supplierId) {
     filter.supplierId = supplierId;
   }
+  // Pembelian tempo = semua selain Cash ('1 Minggu', ..., 'Custom', dan 'Tempo' lama).
   if (hutangOnly) {
-    filter.pembayaran = 'Tempo';
+    filter.pembayaran = { $ne: 'Cash' };
     filter.hutang = { $gt: 0 };
   }
   // Date range filter
@@ -65,11 +67,11 @@ export async function GET(req: NextRequest) {
     if (tglDari) (filter.tanggal as Record<string, Date>).$gte = new Date(tglDari);
     if (tglSampai) (filter.tanggal as Record<string, Date>).$lte = new Date(tglSampai + 'T23:59:59.999Z');
   }
-  // Tipe filter: langsung = Cash, po = Tempo
+  // Tipe filter: langsung = Cash, po = tempo (selain Cash)
   if (tipe === 'langsung') {
     filter.pembayaran = 'Cash';
   } else if (tipe === 'po') {
-    filter.pembayaran = 'Tempo';
+    filter.pembayaran = { $ne: 'Cash' };
   }
   // Default 30 hari terakhir kalau user tidak sedang memfilter apa pun, supaya
   // halaman pembelian tidak menunggu seluruh riwayat selesai dimuat.
@@ -102,6 +104,12 @@ export async function POST(req: NextRequest) {
     disc,
     ppn,
     subtotal,
+    kasId,
+    // kasMutasi dihitung server, abaikan kiriman klien.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    kasMutasi: _km,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    hutangMutasi: _hm,
     ...rest
   } = body;
 
@@ -121,12 +129,19 @@ export async function POST(req: NextRequest) {
 
         const lunas = pembayaran === 'Cash' ? grandTotal : 0;
         const hutang = pembayaran !== 'Cash' ? grandTotal : 0;
+        // Pembelian Cash → uang keluar dari kas yang dipilih.
+        const kasMutasi = pembayaran === 'Cash' && kasId && grandTotal > 0 ? grandTotal : 0;
+        // Pembelian tempo (selain Cash) → hutang ke supplier bertambah.
+        const hutangMutasi = pembayaran !== 'Cash' && supplierId && grandTotal > 0 ? grandTotal : 0;
 
         const [transaksi] = await TransaksiBeli.create([{
           ...rest,
           refNo,
           tanggal: tanggalDate,
           supplierId: supplierId || '',
+          kasId: kasId || '',
+          kasMutasi,
+          hutangMutasi,
           pembayaran,
           grandTotal: grandTotal || 0,
           disc: disc || 0,
@@ -168,13 +183,18 @@ export async function POST(req: NextRequest) {
           await Barang.findByIdAndUpdate(item.barangId, updateOps, { session });
         }
 
-        // Update saldo hutang supplier jika Tempo
-        if (pembayaran === 'Tempo' && supplierId && grandTotal > 0) {
+        // Update saldo hutang supplier jika tempo
+        if (hutangMutasi > 0) {
           await Supplier.findByIdAndUpdate(
             supplierId,
-            { $inc: { saldoHutang: grandTotal } },
+            { $inc: { saldoHutang: hutangMutasi } },
             { session }
           );
+        }
+
+        // Kurangi saldo kas jika Cash
+        if (kasMutasi > 0) {
+          await Kas.findByIdAndUpdate(kasId, { $inc: { saldo: -kasMutasi } }, { session });
         }
 
         return transaksi;

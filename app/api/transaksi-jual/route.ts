@@ -4,6 +4,7 @@ import connectDB from '@/lib/db';
 import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
 import Pelanggan from '@/models/Pelanggan';
+import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 import { stokQty } from '@/lib/satuan';
 
@@ -104,7 +105,9 @@ export async function POST(req: NextRequest) {
 
   await connectDB();
   const body = await req.json();
-  const { items = [], pembayaran, grandTotal, pelangganId, tanggal, ...rest } = body;
+  // kasMutasi dihitung server, abaikan kiriman klien.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { items = [], pembayaran, grandTotal, pelangganId, tanggal, kasMutasi: _km, ...rest } = body;
   const tanggalDate = tanggal ? new Date(tanggal) : new Date();
 
   // Retry loop for refNo collision
@@ -125,6 +128,8 @@ export async function POST(req: NextRequest) {
 
         const isKredit = pembayaran !== 'Cash';
         const piutang = isKredit ? grandTotal : 0;
+        // Penjualan Cash → uang masuk ke kas yang dipilih.
+        const kasMutasi = !isKredit && rest.kasId && grandTotal > 0 ? grandTotal : 0;
 
         // Validate stock sebelum decrement. Kebutuhan dijumlah per barang dalam
         // satuan terkecil — satu barang bisa muncul di beberapa baris (PCS & DOS).
@@ -149,8 +154,13 @@ export async function POST(req: NextRequest) {
         const [transaksi] = await TransaksiJual.create([{
           ...rest, refNo, tanggal: tanggalDate, pembayaran,
           grandTotal: grandTotal || 0, piutang, items,
-          pelangganId: pelangganId || '',
+          pelangganId: pelangganId || '', kasMutasi,
         }], { session });
+
+        // Tambah saldo kas jika Cash
+        if (kasMutasi > 0) {
+          await Kas.findByIdAndUpdate(rest.kasId, { $inc: { saldo: kasMutasi } }, { session });
+        }
 
         // Kurangi stok barang
         for (const item of items) {

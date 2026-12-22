@@ -3,6 +3,7 @@ import connectDB from '@/lib/db';
 import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
 import Pelanggan from '@/models/Pelanggan';
+import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 import { stokQty } from '@/lib/satuan';
 
@@ -33,7 +34,7 @@ export async function PUT(
   if (!old) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   const body = await req.json();
-  const { items = [], pembayaran, grandTotal, pelangganId } = body;
+  const { items = [], pembayaran, grandTotal, pelangganId, kasId } = body;
 
   // Revert stok lama
   for (const item of old.items) {
@@ -45,10 +46,21 @@ export async function PUT(
     await Pelanggan.findByIdAndUpdate(old.pelangganId, { $inc: { saldoPiutang: -old.grandTotal } });
   }
 
+  // Revert kas lama (hanya nominal yang memang pernah dibukukan ke kas)
+  if (old.kasId && old.kasMutasi > 0) {
+    await Kas.findByIdAndUpdate(old.kasId, { $inc: { saldo: -old.kasMutasi } });
+  }
+
   const piutang = pembayaran !== 'Cash' ? grandTotal : 0;
+  const kasMutasi = pembayaran === 'Cash' && kasId && grandTotal > 0 ? grandTotal : 0;
   const updated = await TransaksiJual.findByIdAndUpdate(
-    id, { ...body, piutang }, { new: true, runValidators: true }
+    id, { ...body, piutang, kasMutasi }, { new: true, runValidators: true }
   );
+
+  // Apply kas baru
+  if (kasMutasi > 0) {
+    await Kas.findByIdAndUpdate(kasId, { $inc: { saldo: kasMutasi } });
+  }
 
   // Apply stok baru
   for (const item of items) {
@@ -83,6 +95,10 @@ export async function DELETE(
   // Revert piutang
   if (doc.pembayaran !== 'Cash' && doc.pelangganId && doc.grandTotal > 0) {
     await Pelanggan.findByIdAndUpdate(doc.pelangganId, { $inc: { saldoPiutang: -doc.grandTotal } });
+  }
+  // Revert kas
+  if (doc.kasId && doc.kasMutasi > 0) {
+    await Kas.findByIdAndUpdate(doc.kasId, { $inc: { saldo: -doc.kasMutasi } });
   }
 
   await TransaksiJual.findByIdAndDelete(id);

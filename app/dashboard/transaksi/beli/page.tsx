@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
-import BarangModal, { BarangInput, EMPTY_FORM } from '@/components/BarangModal';
+import BarangModal, { BarangInput, EMPTY_FORM, barangToForm } from '@/components/BarangModal';
 import { pickList } from '@/lib/apiList';
 import { useDebouncedFetch } from '@/app/hooks/useDebouncedFetch';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
@@ -9,6 +9,8 @@ import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
 import { useInfiniteScrollSentinel } from '@/app/hooks/useInfiniteScrollSentinel';
 import SatuanPicker from '@/components/SatuanPicker';
 import { getSatuanList, type SatuanItem } from '@/lib/satuan';
+import ReceiptPdfViewer from '@/components/ReceiptPdfViewer';
+import type { ReceiptData } from '@/types/receipt';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -99,6 +101,72 @@ const buildBarangUrl = (q: string, page: number, deep: boolean) =>
 
 const fmt = (n: number) =>
   new Intl.NumberFormat('id-ID').format(Math.round(n));
+
+// ─── Nota pembelian (format sama dengan struk penjualan) ──────────────────────
+
+// Sertakan satuan bila bukan satuan terkecil, supaya "2 x Rp80.000" jelas per DOS.
+const receiptItemName = (nama: string, satuan: string, isi: number) =>
+  isi > 1 && satuan ? `${nama} (${satuan})` : nama;
+
+const RECEIPT_DATE_FMT: Intl.DateTimeFormatOptions = {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+};
+
+interface ReceiptBeliDoc {
+  refNo?: string;
+  tanggal?: string;
+  createdAt?: string;
+  operator?: string;
+  supplierNama?: string;
+  pembayaran?: string;
+  items?: { namaBarang: string; satuan?: string; isi?: number; qty: number; hrgBeli: number; disc?: number; rupiah: number }[];
+  subtotal?: number;
+  disc?: number;
+  ppn?: number;
+  grandTotal?: number;
+  hutang?: number;
+}
+
+// Bangun data nota dari dokumen pembelian tersimpan (respons simpan atau
+// GET /api/transaksi-beli/:id). Tanggal disimpan tanpa jam → jam dari createdAt.
+function receiptFromBeliDoc(doc: ReceiptBeliDoc): ReceiptData {
+  const items = doc.items || [];
+  const sub = Number(doc.subtotal ?? items.reduce((s, it) => s + Number(it.rupiah || 0), 0));
+  const discAmt = Math.round(sub * (Number(doc.disc || 0) / 100));
+  const afterDisc = sub - discAmt;
+  const ppnAmt = Math.round(afterDisc * (Number(doc.ppn || 0) / 100));
+  const total = Math.round(Number(doc.grandTotal ?? afterDisc + ppnAmt));
+
+  const when = new Date(doc.tanggal || doc.createdAt || Date.now());
+  if (doc.createdAt && when.getHours() === 0 && when.getMinutes() === 0) {
+    const c = new Date(doc.createdAt);
+    when.setHours(c.getHours(), c.getMinutes());
+  }
+
+  const remaining = Math.max(0, Math.round(Number(doc.hutang || 0)));
+
+  return {
+    title: 'NOTA PEMBELIAN',
+    invoiceNo: doc.refNo,
+    date: when.toLocaleString('id-ID', RECEIPT_DATE_FMT),
+    cashier: doc.operator || 'admin',
+    cashierLabel: 'Operator',
+    customer: doc.supplierNama || undefined,
+    customerLabel: 'Supplier',
+    items: items.map(it => ({
+      name: receiptItemName(it.namaBarang, it.satuan || '', it.isi || 1)
+        + (it.disc ? ` [Disc ${fmt(it.disc)}]` : ''),
+      qty: it.qty, price: it.hrgBeli, total: it.rupiah,
+    })),
+    subtotal: sub,
+    discount: discAmt,
+    tax: ppnAmt,
+    total,
+    remaining,
+    status: remaining > 0 ? 'Hutang' : 'Lunas',
+    footer: doc.pembayaran && doc.pembayaran !== 'Cash' ? `Pembayaran: Tempo ${doc.pembayaran}` : 'Pembayaran: Cash',
+  };
+}
 
 function toDateInput(d: Date | string) {
   const dt = typeof d === 'string' ? new Date(d) : d;
@@ -543,6 +611,8 @@ export default function BeliPage() {
   const [cetakBarcode, setCetakBarcode] = useState(false);
   const [updateHargaJual, setUpdateHargaJual] = useState(true);
   const [cetakNota, setCetakNota] = useState(false);
+  const [receipt, setReceipt] = useState<{ data: ReceiptData | null; loading?: boolean; error?: string } | null>(null);
+  const closeReceipt = useCallback(() => setReceipt(null), []);
 
   // Items state
   const [items, setItems] = useState<ItemRow[]>([emptyRow()]);
@@ -613,6 +683,9 @@ export default function BeliPage() {
 
   // Add barang modal
   const [showAddBarangModal, setShowAddBarangModal] = useState(false);
+  // Modal edit data barang (F2) untuk barang di baris aktif.
+  const [editBarang, setEditBarang] = useState<{ id: string; form: BarangInput } | null>(null);
+  const [loadingEditBarang, setLoadingEditBarang] = useState(false);
   const [savingBarang, setSavingBarang] = useState(false);
   const [barangRefreshKey, setBarangRefreshKey] = useState(0);
 
@@ -870,6 +943,59 @@ export default function BeliPage() {
     }
   }
 
+  // ── Edit barang (F2) ────────────────────────────────────────────────────
+
+  async function openEditBarang() {
+    const row = itemsRef.current[activeRow];
+    if (!row?.barangId) {
+      setError('Pilih baris yang berisi barang terlebih dahulu untuk edit data barang.');
+      return;
+    }
+    if (loadingEditBarang) return;
+    setLoadingEditBarang(true);
+    try {
+      const res = await fetch(`/api/barang/${row.barangId}`);
+      const doc = await res.json();
+      if (!res.ok) throw new Error(doc.message || 'Gagal memuat data barang.');
+      setError('');
+      setEditBarang({ id: row.barangId, form: barangToForm(doc) });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoadingEditBarang(false);
+    }
+  }
+
+  async function handleUpdateBarang(data: BarangInput) {
+    if (!editBarang) return;
+    setSavingBarang(true);
+    try {
+      const res = await fetch(`/api/barang/${editBarang.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        alert(json.message || 'Gagal menyimpan data barang');
+        return;
+      }
+      // Nama barang di baris transaksi ikut diperbarui; harga & qty transaksi tidak diubah.
+      const id = editBarang.id;
+      setItems(prev => prev.map(r => (r.barangId === id ? { ...r, namaBarang: data.nama } : r)));
+      setEditBarang(null);
+      setBarangRefreshKey(prev => prev + 1);
+    } finally {
+      setSavingBarang(false);
+    }
+  }
+
+  const openEditBarangRef = useRef(openEditBarang);
+  openEditBarangRef.current = openEditBarang;
+
+  const editBarangOpenRef = useRef(false);
+  editBarangOpenRef.current = !!editBarang;
+
   // ── Save ───────────────────────────────────────────────────────────────────
 
   async function handleSave() {
@@ -877,6 +1003,10 @@ export default function BeliPage() {
     const validItems = items.filter(r => r.barangId && r.qty > 0);
     if (validItems.length === 0) {
       setError('Minimal 1 item barang harus diisi.');
+      return;
+    }
+    if (pembayaran === 'Cash' && !kasId) {
+      setError('Pilih kas pembayaran untuk pembelian Cash.');
       return;
     }
     setSaving(true);
@@ -916,6 +1046,8 @@ export default function BeliPage() {
       setShowForm(false);
       setEditId(null);
       fetchList();
+      // Tampilkan nota sebagai PDF 80mm; cetak lewat PDF viewer.
+      if (cetakNota) setReceipt({ data: receiptFromBeliDoc(data) });
     } finally {
       setSaving(false);
     }
@@ -926,6 +1058,20 @@ export default function BeliPage() {
 
   const savingRef = useRef(saving);
   savingRef.current = saving;
+
+  // ── Nota (lihat / cetak ulang) ───────────────────────────────────────────
+
+  async function openReceiptDetail(id: string) {
+    setReceipt({ data: null, loading: true });
+    try {
+      const res = await fetch(`/api/transaksi-beli/${id}`);
+      const doc = await res.json();
+      if (!res.ok) throw new Error(doc.error || 'Gagal memuat transaksi.');
+      setReceipt({ data: receiptFromBeliDoc(doc) });
+    } catch (e) {
+      setReceipt({ data: null, error: (e as Error).message });
+    }
+  }
 
   // ── Delete ─────────────────────────────────────────────────────────────────
 
@@ -943,6 +1089,16 @@ export default function BeliPage() {
     if (!showForm) return;
 
     function handleKeyDown(e: KeyboardEvent) {
+      // Modal edit barang terbuka → biarkan modal yang menangani keyboard.
+      if (editBarangOpenRef.current) return;
+
+      // F2 → Edit data barang di baris aktif.
+      if (e.key === 'F2') {
+        e.preventDefault();
+        openEditBarangRef.current();
+        return;
+      }
+
       // F8 → Save. Dicek sebelum guard input agar tetap jalan walau fokus
       // sedang berada di input scan barcode / kolom lain.
       if (e.key === 'F8') {
@@ -1147,6 +1303,13 @@ export default function BeliPage() {
               >
                 Hapus
               </button>
+              <button
+                onClick={() => selectedId && openReceiptDetail(selectedId)}
+                disabled={!selectedId}
+                className="px-4 py-1 rounded-full bg-gray-200 hover:bg-gray-300 text-xs font-semibold border border-gray-400 disabled:opacity-40"
+              >
+                Cetak Nota
+              </button>
             </div>
 
           </div>
@@ -1324,7 +1487,7 @@ export default function BeliPage() {
                           ref={isActiveRow ? namaInputRef : undefined}
                           value={(isActiveRow && activeCol === 1) ? scanInput : row.namaBarang}
                           readOnly={!isActiveRow}
-                          placeholder={isActiveRow ? 'Scan barcode / ketik kode...' : ''}
+                          placeholder={isActiveRow ? (isEmpty ? 'Scan barcode / ketik kode...' : row.namaBarang) : ''}
                           onChange={e => setScanInput(e.target.value)}
                           onFocus={() => { setActiveRow(idx); setActiveCol(1); }}
                           onKeyDown={async e => {
@@ -1375,7 +1538,7 @@ export default function BeliPage() {
                             }
                           }}
                           onClick={() => { setActiveRow(idx); setActiveCol(1); if (!isActiveRow) { setTargetRow(idx); setShowBarangPicker(true); } }}
-                          className="w-full px-2 py-0.5 bg-transparent text-gray-900 text-xs cursor-pointer outline-none"
+                          className={`w-full px-2 py-0.5 bg-transparent text-gray-900 text-xs cursor-pointer outline-none ${isEmpty ? '' : 'placeholder:text-gray-900'}`}
                         />
                       </td>
 
@@ -1579,8 +1742,12 @@ export default function BeliPage() {
             >
               {saving ? 'Menyimpan...' : 'SIMPAN (F8)'}
             </button>
-            <button className="px-6 py-1.5 bg-blue-500 hover:bg-blue-600 text-white text-xs font-bold rounded">
-              EDIT DATA BARANG (F2)
+            <button
+              onClick={openEditBarang}
+              disabled={loadingEditBarang}
+              className="px-6 py-1.5 bg-blue-500 hover:bg-blue-600 text-white text-xs font-bold rounded disabled:opacity-60"
+            >
+              {loadingEditBarang ? 'MEMUAT...' : 'EDIT DATA BARANG (F2)'}
             </button>
             <button
               onClick={() => { setShowForm(false); setEditId(null); }}
@@ -1624,6 +1791,24 @@ export default function BeliPage() {
           onClose={() => setShowAddBarangModal(false)}
           onSave={handleSaveBarang}
           saving={savingBarang}
+        />
+      )}
+      {editBarang && (
+        <BarangModal
+          key={editBarang.id}
+          initialData={editBarang.form}
+          onClose={() => setEditBarang(null)}
+          onSave={handleUpdateBarang}
+          saving={savingBarang}
+        />
+      )}
+      {receipt && (
+        <ReceiptPdfViewer
+          data={receipt.data}
+          loading={receipt.loading}
+          error={receipt.error}
+          title={receipt.data?.invoiceNo ? `Nota Pembelian ${receipt.data.invoiceNo}` : 'Nota Pembelian'}
+          onClose={closeReceipt}
         />
       )}
     </>

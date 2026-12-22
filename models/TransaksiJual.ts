@@ -28,6 +28,8 @@ export interface ITransaksiJual extends Document {
   kasId: string;
   kasKode: string;
   kasNama: string;
+  /** Nominal yang sudah ditambahkan ke saldo kas (penjualan Cash). Dipakai untuk revert saat edit/hapus. */
+  kasMutasi: number;
   spg: string;
   pembayaran: 'Cash' | '1 Minggu' | '2 Minggu' | '3 Minggu' | '4 Minggu' | 'Custom';
   tempoHari: number;
@@ -77,6 +79,7 @@ const TransaksiJualSchema = new Schema<ITransaksiJual>(
     kasId:          { type: String, default: '' },
     kasKode:        { type: String, default: '' },
     kasNama:        { type: String, default: '' },
+    kasMutasi:      { type: Number, default: 0 },
     spg:            { type: String, default: '' },
     pembayaran:     { type: String, enum: ['Cash', 'Kredit', '1 Minggu', '2 Minggu', '3 Minggu', '4 Minggu', 'Custom'], default: 'Cash' },
     tempoHari:      { type: Number, default: 0 },

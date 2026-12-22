@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { validateSatuanList, type SatuanItem } from '@/lib/satuan';
+import { getSatuanList, validateSatuanList, type SatuanItem } from '@/lib/satuan';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -52,6 +52,61 @@ export const EMPTY_FORM: BarangInput = {
   stokMinimum: 0, stokMaksimum: 0, lokasi: '', diskon: 0,
   pointMember: 0, pointKaryawan: 0, tglBeli: '', supplier: '',
 };
+
+// ─── Konversi dokumen barang → isi form (mode edit) ────────────────────────────
+
+/** Bentuk dokumen barang dari API (`/api/barang`, `/api/barang/:id`). */
+export interface BarangDoc {
+  kode: string;
+  barcode: string;
+  nama: string;
+  kategori: string;
+  subKategori: string;
+  hasExpired: boolean;
+  expired?: string;
+  satuanBeli: string;
+  satuanJual: string;
+  isi: number;
+  satuanList?: SatuanItem[];
+  hargaBeli: number;
+  hargaJual?: number;
+  hargaJualToko: number;
+  hargaJualPartai: number;
+  hargaJualCabang: number;
+  stok: number;
+  stokMinimum: number;
+  stokMaksimum: number;
+  lokasi: string;
+  diskon: number;
+  pointMember: number;
+  pointKaryawan: number;
+  tglBeli?: string;
+  supplier: string;
+}
+
+function toDateInput(dateStr?: string): string {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '';
+  return d.toISOString().split('T')[0];
+}
+
+export function barangToForm(b: BarangDoc): BarangInput {
+  return {
+    kode: b.kode, barcode: b.barcode, nama: b.nama,
+    kategori: b.kategori, subKategori: b.subKategori,
+    hasExpired: b.hasExpired, expired: toDateInput(b.expired),
+    satuanBeli: b.satuanBeli, satuanJual: b.satuanJual, isi: b.isi,
+    satuanList: getSatuanList(b),
+    hargaBeli: b.hargaBeli ?? 0,
+    hargaJualToko: b.hargaJualToko ?? b.hargaJual ?? 0, hargaJualPartai: b.hargaJualPartai ?? 0, hargaJualCabang: b.hargaJualCabang ?? 0,
+    stok: b.stok ?? 0,
+    stokMinimum: b.stokMinimum, stokMaksimum: b.stokMaksimum,
+    lokasi: b.lokasi, diskon: b.diskon, pointMember: b.pointMember,
+    pointKaryawan: b.pointKaryawan, tglBeli: toDateInput(b.tglBeli),
+    supplier: b.supplier,
+  };
+}
 
 // ─── Modal ────────────────────────────────────────────────────────────────────
 

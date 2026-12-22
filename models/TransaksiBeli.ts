@@ -28,6 +28,13 @@ export interface ITransaksiBeli extends Document {
   kasId: string;
   kasKode: string;
   kasNama: string;
+  /** Nominal yang sudah dikurangkan dari saldo kas (pembelian Cash). Dipakai untuk revert saat edit/hapus. */
+  kasMutasi: number;
+  /**
+   * Nominal yang sudah ditambahkan ke saldo hutang supplier (pembelian tempo).
+   * Tidak ada (undefined) pada transaksi lama — lihat `hutangSupplierTercatat`.
+   */
+  hutangMutasi?: number;
   keterangan: string;
   pembayaran: 'Cash' | '1 Minggu' | '2 Minggu' | '3 Minggu' | '4 Minggu' | 'Custom' | 'Tempo';
   tempoHari: number;
@@ -80,6 +87,9 @@ const TransaksBeliSchema = new Schema<ITransaksiBeli>(
     kasId:          { type: String, default: '' },
     kasKode:        { type: String, default: '' },
     kasNama:        { type: String, default: '' },
+    kasMutasi:      { type: Number, default: 0 },
+    // Sengaja tanpa default: undefined = transaksi lama (sebelum field ini ada).
+    hutangMutasi:   { type: Number },
     keterangan:     { type: String, default: '' },
     pembayaran:     { type: String, default: 'Cash' },
     tempoHari:      { type: Number, default: 0 },
@@ -105,6 +115,18 @@ TransaksBeliSchema.index({ tanggal: -1, createdAt: -1 });
 TransaksBeliSchema.index({ supplierId: 1, tanggal: -1 });
 TransaksBeliSchema.index({ pembayaran: 1, hutang: 1 });
 TransaksBeliSchema.index({ 'items.barangId': 1 });
+
+/**
+ * Nominal hutang supplier yang pernah dibukukan oleh transaksi ini, untuk
+ * di-revert saat edit/hapus. Transaksi lama (tanpa `hutangMutasi`) hanya
+ * membukukan hutang bila pembayaran bernilai 'Tempo'.
+ */
+export function hutangSupplierTercatat(doc: {
+  hutangMutasi?: number | null; pembayaran: string; supplierId: string; grandTotal: number;
+}): number {
+  if (doc.hutangMutasi != null) return doc.hutangMutasi;
+  return doc.pembayaran === 'Tempo' && doc.supplierId && doc.grandTotal > 0 ? doc.grandTotal : 0;
+}
 
 const TransaksiBeli: Model<ITransaksiBeli> =
   mongoose.models.TransaksiBeli ??

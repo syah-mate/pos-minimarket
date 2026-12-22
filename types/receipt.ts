@@ -6,11 +6,16 @@ export interface ReceiptItem {
 }
 
 export interface ReceiptData {
+  /** Judul nota di bawah header toko, mis. "NOTA PEMBELIAN". */
+  title?: string;
   store?: { name?: string; address?: string; phone?: string };
   invoiceNo?: string;
   date?: string;
   cashier?: string;
   customer?: string;
+  /** Label baris kasir & pelanggan (default "Kasir" / "Pelanggan"). */
+  cashierLabel?: string;
+  customerLabel?: string;
   items: ReceiptItem[];
   subtotal?: number;
   discount?: number;

@@ -88,12 +88,13 @@ function buildOps(data: ReceiptData): Op[] {
   if (store.address) ops.push(text(store.address, { align: 'center' }));
   if (store.phone) ops.push(text(store.phone, { align: 'center' }));
   ops.push(hr);
+  if (data.title) ops.push(text(data.title, { bold: true, align: 'center' }), hr);
 
   // ── Info transaksi
   if (data.invoiceNo) ops.push(field('No', data.invoiceNo));
   if (data.date) ops.push(field('Tanggal', data.date));
-  if (data.cashier) ops.push(field('Kasir', data.cashier));
-  if (data.customer) ops.push(field('Pelanggan', data.customer));
+  if (data.cashier) ops.push(field(data.cashierLabel || 'Kasir', data.cashier));
+  if (data.customer) ops.push(field(data.customerLabel || 'Pelanggan', data.customer));
   ops.push(hr);
 
   // ── Item
@@ -138,7 +139,8 @@ export function buildReceiptPdf(data: ReceiptData): jsPDF {
     format: [PAGE_W, Math.max(height, PAGE_W + 10)],
     orientation: 'portrait',
   });
-  doc.setProperties({ title: data.invoiceNo ? `Struk ${data.invoiceNo}` : 'Struk' });
+  const docTitle = data.title ? 'Nota' : 'Struk';
+  doc.setProperties({ title: data.invoiceNo ? `${docTitle} ${data.invoiceNo}` : docTitle });
   render(doc, ops);
   return doc;
 }

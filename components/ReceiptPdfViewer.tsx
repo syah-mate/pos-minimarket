@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildReceiptPdf } from '@/lib/receiptPdf';
+import { getTokoInfo, type TokoInfo } from '@/lib/tokoInfo';
 import type { ReceiptData } from '@/types/receipt';
 
 interface Props {
@@ -17,14 +18,26 @@ interface Props {
 export default function ReceiptPdfViewer({ data, loading, error, title = 'Struk', onClose }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
+  // Header nota dari Master → Toko. undefined = masih dimuat; null = gagal
+  // (nota tetap dibuat dengan nilai .env).
+  const [toko, setToko] = useState<TokoInfo | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    getTokoInfo().then(t => { if (alive) setToko(t); });
+    return () => { alive = false; };
+  }, []);
+
   const pdf = useMemo(() => {
-    if (!data) return null;
+    if (!data || toko === undefined) return null;
     try {
-      return { blob: buildReceiptPdf(data).output('blob') as Blob, error: '' };
+      const withStore: ReceiptData = toko
+        ? { ...data, store: { name: toko.nama, address: toko.alamat, phone: toko.telepon, ...(data.store || {}) } }
+        : data;
+      return { blob: buildReceiptPdf(withStore).output('blob') as Blob, error: '' };
     } catch (e) {
       return { blob: null, error: (e as Error).message || 'Gagal membuat PDF struk.' };
     }
-  }, [data]);
+  }, [data, toko]);
 
   // Blob URL dibuat & dicabut berpasangan di effect yang sama, lalu dipasang
   // langsung ke iframe (aman untuk mount ganda di StrictMode).
@@ -56,7 +69,7 @@ export default function ReceiptPdfViewer({ data, loading, error, title = 'Struk'
         </div>
 
         <div className="flex-1 bg-gray-100">
-          {loading ? (
+          {loading || (data && toko === undefined) ? (
             <p className="py-16 text-center text-sm text-gray-500">Memuat…</p>
           ) : message ? (
             <p className="py-16 text-center text-sm text-red-600">{message}</p>

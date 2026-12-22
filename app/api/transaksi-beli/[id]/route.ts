@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
-import TransaksiBeli from '@/models/TransaksiBeli';
+import TransaksiBeli, { hutangSupplierTercatat } from '@/models/TransaksiBeli';
 import Barang from '@/models/Barang';
 import Supplier from '@/models/Supplier';
+import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 
 export async function GET(
@@ -32,7 +33,7 @@ export async function PUT(
   if (!old) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   const body = await req.json();
-  const { items = [], updateHargaJual, supplierId, pembayaran, grandTotal } = body;
+  const { items = [], updateHargaJual, supplierId, pembayaran, grandTotal, kasId } = body;
 
   // Revert stok dari items lama
   for (const item of old.items) {
@@ -42,18 +43,31 @@ export async function PUT(
   }
 
   // Revert saldo hutang lama
-  if (old.pembayaran === 'Tempo' && old.supplierId && old.grandTotal > 0) {
-    await Supplier.findByIdAndUpdate(old.supplierId, { $inc: { saldoHutang: -old.grandTotal } });
+  const hutangLama = hutangSupplierTercatat(old);
+  if (old.supplierId && hutangLama > 0) {
+    await Supplier.findByIdAndUpdate(old.supplierId, { $inc: { saldoHutang: -hutangLama } });
+  }
+
+  // Revert kas lama (hanya nominal yang memang pernah dibukukan ke kas)
+  if (old.kasId && old.kasMutasi > 0) {
+    await Kas.findByIdAndUpdate(old.kasId, { $inc: { saldo: old.kasMutasi } });
   }
 
   const lunas = pembayaran === 'Cash' ? grandTotal : 0;
   const hutang = pembayaran !== 'Cash' ? grandTotal : 0;
+  const kasMutasi = pembayaran === 'Cash' && kasId && grandTotal > 0 ? grandTotal : 0;
+  const hutangMutasi = pembayaran !== 'Cash' && supplierId && grandTotal > 0 ? grandTotal : 0;
 
   const updated = await TransaksiBeli.findByIdAndUpdate(
     id,
-    { ...body, lunas, hutang },
+    { ...body, lunas, hutang, kasMutasi, hutangMutasi },
     { new: true, runValidators: true }
   );
+
+  // Apply kas baru
+  if (kasMutasi > 0) {
+    await Kas.findByIdAndUpdate(kasId, { $inc: { saldo: -kasMutasi } });
+  }
 
   // Apply stok baru
   for (const item of items) {
@@ -83,8 +97,8 @@ export async function PUT(
   }
 
   // Apply saldo hutang baru
-  if (pembayaran === 'Tempo' && supplierId && grandTotal > 0) {
-    await Supplier.findByIdAndUpdate(supplierId, { $inc: { saldoHutang: grandTotal } });
+  if (hutangMutasi > 0) {
+    await Supplier.findByIdAndUpdate(supplierId, { $inc: { saldoHutang: hutangMutasi } });
   }
 
   return NextResponse.json(updated);
@@ -112,11 +126,16 @@ export async function DELETE(
     await Barang.findByIdAndUpdate(item.barangId, { $inc: { stok: -stokKurang } });
   }
 
-  // Revert saldo hutang supplier jika Tempo
-  if (doc.pembayaran === 'Tempo' && doc.supplierId && doc.grandTotal > 0) {
+  // Revert saldo hutang supplier
+  const hutangTercatat = hutangSupplierTercatat(doc);
+  if (doc.supplierId && hutangTercatat > 0) {
     await Supplier.findByIdAndUpdate(doc.supplierId, {
-      $inc: { saldoHutang: -doc.grandTotal },
+      $inc: { saldoHutang: -hutangTercatat },
     });
+  }
+  // Revert kas
+  if (doc.kasId && doc.kasMutasi > 0) {
+    await Kas.findByIdAndUpdate(doc.kasId, { $inc: { saldo: doc.kasMutasi } });
   }
 
   await TransaksiBeli.findByIdAndDelete(id);

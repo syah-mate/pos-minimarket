@@ -988,6 +988,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setError('');
     const validItems = items.filter(r => r.barangId && r.qty > 0);
     if (validItems.length === 0) { setError('Minimal 1 item barang harus diisi.'); return; }
+    if (pembayaran === 'Cash' && !kasId) { setError('Pilih kas penerimaan untuk pembayaran Cash.'); return; }
     setSaving(true);
     try {
       const resolvedTempoHari = pembayaran === '1 Minggu' ? 7
@@ -1422,7 +1423,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                         <div className="relative">
                           <input ref={isActiveRow ? namaInputRef : undefined}
                             value={(isActiveRow && activeCol === 1) ? scanInput : row.namaBarang} readOnly={!isActiveRow}
-                            placeholder={isActiveRow ? 'Scan Barcode, atau ketik kode atau nama barang...!!!' : ''}
+                            placeholder={isActiveRow ? (isEmpty ? 'Scan Barcode, atau ketik kode atau nama barang...!!!' : row.namaBarang) : ''}
                             onChange={e => setScanInput(e.target.value)}
                             onFocus={() => { setActiveRow(idx); setActiveCol(1); }}
                             onKeyDown={async e => {
@@ -1474,7 +1475,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                               }
                             }}
                             onClick={() => { setActiveRow(idx); setActiveCol(1); if (!isActiveRow) { setTargetRow(idx); setShowBarangPicker(true); } }}
-                            className="w-full px-2 py-0.5 bg-transparent text-gray-900 text-xs cursor-pointer outline-none" />
+                            className={`w-full px-2 py-0.5 bg-transparent text-gray-900 text-xs cursor-pointer outline-none ${isEmpty ? '' : 'placeholder:text-gray-900'}`} />
                           {isActiveRow && row.barangId && (
                             <div className="absolute left-0 bottom-full flex gap-0 text-[10px] z-10 pointer-events-none mb-0.5">
                               <span className="bg-orange-500 text-white px-1 py-0.5">Stok: {row.stok} • Rak: {row.lokasi}</span>
