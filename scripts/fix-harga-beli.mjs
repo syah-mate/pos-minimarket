@@ -5,26 +5,34 @@
  * Curiga bila isi terbesar > 1 dan hargaBeli > harga jual toko. Nilai baru: harga
  * pembelian terakhir (per satuan terkecil), atau hargaBeli / isi bila belum pernah dibeli.
  *
- * Default dry-run (hanya cetak). Tulis dengan --apply; backup koleksi barangs dulu.
- * Aman diulang. Production: set MONGODB_URI dari shell.
- *   npx tsx --env-file=.env.local scripts/fix-harga-beli.ts [--apply]
+ * Skrip ini berdiri sendiri (tidak import kode project), jadi cukup di-scp satu
+ * file ke server dan dijalankan dari folder bundle (butuh node_modules/mongoose).
+ * Default dry-run (hanya cetak). Tulis dengan --apply; backup dulu (./backupDb.sh).
+ *
+ *   node --env-file=.env.production fix-harga-beli.mjs [--apply]
  */
 import mongoose from 'mongoose';
-import Barang from '../models/Barang';
-import TransaksiBeli from '../models/TransaksiBeli';
-import { getSatuanList } from '../lib/satuan';
 
 const shouldApply = process.argv.includes('--apply');
 
-/** Harga per satuan terkecil dari pembelian terakhir tiap barang. */
-async function findLatestPurchasePrices() {
-  const priceByBarangId: Record<string, number> = {};
+/** Isi satuan terbesar; sama dengan getSatuanList() di lib/satuan.ts. */
+function largestIsi(barang) {
+  if (barang.satuanList?.length > 0) {
+    return Math.max(...barang.satuanList.map((satuan) => Number(satuan.isi) || 1));
+  }
+  const hasLargerUnit = barang.satuanBeli && barang.satuanBeli !== barang.satuanJual;
+  return hasLargerUnit ? Number(barang.isi) || 1 : 1;
+}
 
-  // Urut lama → baru, jadi pembelian yang lebih baru menimpa yang lama.
-  const purchases = TransaksiBeli.find({}).select('items').sort({ tanggal: 1 }).lean().cursor();
+/** Harga per satuan terkecil dari pembelian terakhir tiap barang. */
+async function findLatestPurchasePrices(db) {
+  const priceByBarangId = {};
+
+  // Urut lama -> baru, jadi pembelian yang lebih baru menimpa yang lama.
+  const purchases = db.collection('transaksibelis').find({}, { projection: { items: 1 } }).sort({ tanggal: 1 });
 
   for await (const purchase of purchases) {
-    for (const item of purchase.items) {
+    for (const item of purchase.items ?? []) {
       if (!item.barangId || !(item.hrgBeli > 0)) continue;
       const isBoughtInLargerUnit = item.satuanType === 'beli' && item.isi > 1;
       priceByBarangId[item.barangId] = isBoughtInLargerUnit
@@ -43,17 +51,15 @@ async function main() {
   console.log(shouldApply ? 'Mode: APPLY (menulis ke database)' : 'Mode: dry-run (tidak menulis)');
 
   await mongoose.connect(uri);
+  const db = mongoose.connection.db;
 
-  const latestPurchasePrices = await findLatestPurchasePrices();
-  const barangList = await Barang.find({ hargaBeli: { $gt: 0 } })
-    .select('kode nama hargaBeli hargaJualToko hargaJual satuanList satuanJual satuanBeli isi')
-    .lean();
+  const latestPurchasePrices = await findLatestPurchasePrices(db);
+  const barangList = await db.collection('barangs').find({ hargaBeli: { $gt: 0 } }).toArray();
 
-  const fixes: { _id: mongoose.Types.ObjectId; kode: string; nama: string; lama: number; baru: number }[] = [];
+  const fixes = [];
 
   for (const barang of barangList) {
-    const satuanList = getSatuanList(barang);
-    const isiTerbesar = satuanList[satuanList.length - 1].isi;
+    const isiTerbesar = largestIsi(barang);
     const hargaJual = barang.hargaJualToko || barang.hargaJual;
 
     const isSuspect = isiTerbesar > 1 && hargaJual > 0 && barang.hargaBeli > hargaJual;
@@ -70,7 +76,7 @@ async function main() {
   console.log(`\n${barangList.length} barang diperiksa, ${fixes.length} perlu diperbaiki.`);
 
   if (shouldApply && fixes.length > 0) {
-    const result = await Barang.bulkWrite(
+    const result = await db.collection('barangs').bulkWrite(
       fixes.map((fix) => ({
         updateOne: { filter: { _id: fix._id }, update: { $set: { hargaBeli: fix.baru } } },
       })),
