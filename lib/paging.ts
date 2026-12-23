@@ -12,6 +12,17 @@ import type { Model, QueryFilter } from 'mongoose';
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 100;
 
+/**
+ * Batas halaman untuk pemanggil laporan (`?report=1`). Laporan selalu mengambil
+ * seluruh periode, jadi halaman yang lebih besar berarti lebih sedikit round
+ * trip — dan endpoint mengirim field yang dicetak saja, jadi tiap baris kecil.
+ */
+export const REPORT_MAX_LIMIT = 500;
+
+export function isReport(searchParams: URLSearchParams) {
+  return searchParams.get('report') === '1';
+}
+
 export interface Paging {
   page: number;
   limit: number;

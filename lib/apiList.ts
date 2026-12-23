@@ -24,30 +24,57 @@ export function pickList<T>(json: unknown): T[] {
 /**
  * Ambil seluruh halaman dari endpoint yang dipaginasi.
  * `url` boleh sudah mengandung query string; `page`/`limit` ditambahkan di sini.
+ *
+ * Halaman 1 menentukan `totalPages`; halaman sisanya diambil paralel sebanyak
+ * `concurrency` request sekaligus (dulu satu per satu — untuk laporan sebulan
+ * itu berarti puluhan round trip berurutan). Urutan hasil tetap urutan halaman.
+ *
+ * Data yang tidak lengkap lebih berbahaya daripada error: kalau jumlah halaman
+ * melebihi `maxPages` atau salah satu halaman gagal, fungsi ini melempar error
+ * alih-alih mengembalikan sebagian data (total laporan/piutang jadi salah).
  */
 export async function fetchAllPages<T>(
   url: string,
   init?: RequestInit,
   limit = 100,
-  maxPages = 50
+  maxPages = 50,
+  concurrency = 4
 ): Promise<T[]> {
   const sep = url.includes('?') ? '&' : '?';
-  const first = await fetch(`${url}${sep}page=1&limit=${limit}`, init);
+  const pageUrl = (p: number) => `${url}${sep}page=${p}&limit=${limit}`;
+
+  const first = await fetch(pageUrl(1), init);
   if (!first.ok) throw new Error(`HTTP ${first.status}`);
   const json = (await first.json()) as PagedResponse<T> | T[];
 
   if (Array.isArray(json)) return json;
 
-  const out = [...(json.data ?? [])];
-  const totalPages = Math.min(json.totalPages ?? 1, maxPages);
-
-  for (let p = 2; p <= totalPages; p++) {
-    const res = await fetch(`${url}${sep}page=${p}&limit=${limit}`, init);
-    if (!res.ok) break;
-    const next = (await res.json()) as PagedResponse<T>;
-    if (!next.data?.length) break;
-    out.push(...next.data);
+  const firstData = json.data ?? [];
+  const totalPages = json.totalPages ?? 1;
+  if (totalPages <= 1) return [...firstData];
+  if (totalPages > maxPages) {
+    throw new Error(
+      `Data terlalu banyak (${json.total} baris, ${totalPages} halaman). Persempit rentang tanggal.`
+    );
   }
 
-  return out;
+  const pages: T[][] = new Array(totalPages);
+  pages[0] = firstData;
+  let nextPage = 2;
+
+  const worker = async () => {
+    while (nextPage <= totalPages) {
+      const p = nextPage++;
+      const res = await fetch(pageUrl(p), init);
+      if (!res.ok) throw new Error(`HTTP ${res.status} (halaman ${p})`);
+      const body = (await res.json()) as PagedResponse<T>;
+      pages[p - 1] = body.data ?? [];
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(Math.max(1, concurrency), totalPages - 1) }, worker)
+  );
+
+  return pages.flat();
 }

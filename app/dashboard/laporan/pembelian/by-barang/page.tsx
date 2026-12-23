@@ -270,12 +270,13 @@ export default function LaporanPembelianByBarangPage() {
       if (tglDari) params.set('tglDari', tglDari);
       if (tglSampai) params.set('tglSampai', tglSampai);
       params.set('includeItems', '1');
+      params.set('report', '1');
 
       // Item hanya menyimpan barangId (_id), sedangkan laporan mencetak kode
       // barang — master barang diambil sekali lalu dipetakan.
       const [transaksi, barang] = await Promise.all([
-        fetchAllPages<TransaksiBeliDoc>(`/api/transaksi-beli?${params.toString()}`, undefined, 200, 200),
-        fetchAllPages<BarangRef>('/api/barang?fields=picker', undefined, 200, 200),
+        fetchAllPages<TransaksiBeliDoc>(`/api/transaksi-beli?${params.toString()}`, undefined, 500, 200),
+        fetchAllPages<BarangRef>('/api/barang?fields=ref&report=1', undefined, 1000, 200),
       ]);
 
       const kodeById = new Map(barang.map((b) => [String(b._id), b.kode]));

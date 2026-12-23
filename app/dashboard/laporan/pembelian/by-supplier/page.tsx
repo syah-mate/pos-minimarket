@@ -241,10 +241,11 @@ export default function LaporanPembelianBySupplierPage() {
       if (tipe !== 'semua') params.set('tipe', tipe);
       if (tglDari) params.set('tglDari', tglDari);
       if (tglSampai) params.set('tglSampai', tglSampai);
+      params.set('report', '1');
 
       // Laporan ini hanya butuh total per transaksi, jadi `items` tidak diminta.
       const [transaksi, suppliers] = await Promise.all([
-        fetchAllPages<TransaksiBeliDoc>(`/api/transaksi-beli?${params.toString()}`, undefined, 200, 200),
+        fetchAllPages<TransaksiBeliDoc>(`/api/transaksi-beli?${params.toString()}`, undefined, 500, 200),
         fetchAllPages<SupplierDoc>('/api/supplier', undefined, 200, 200),
       ]);
 

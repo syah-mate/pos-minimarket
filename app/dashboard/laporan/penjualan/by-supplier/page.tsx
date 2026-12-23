@@ -315,12 +315,13 @@ export default function LaporanPenjualanBySupplierPage() {
       if (tglDari) params.set('tglDari', addDays(tglDari, -1));
       if (tglSampai) params.set('tglSampai', addDays(tglSampai, 1));
       params.set('includeItems', '1');
+      params.set('report', '1');
 
       // Penjualan tidak menyimpan supplier; kaitannya lewat master barang
       // (`Barang.supplier` berisi nama supplier).
       const [transaksi, barang] = await Promise.all([
-        fetchAllPages<TransaksiJualDoc>(`/api/transaksi-jual?${params.toString()}`, undefined, 200, 200),
-        fetchAllPages<BarangRef>('/api/barang?fields=supplier', undefined, 200, 200),
+        fetchAllPages<TransaksiJualDoc>(`/api/transaksi-jual?${params.toString()}`, undefined, 500, 200),
+        fetchAllPages<BarangRef>('/api/barang?fields=supplier&report=1', undefined, 1000, 200),
       ]);
 
       const supplierBarang = new Map(

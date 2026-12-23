@@ -6,7 +6,18 @@ import Barang from '@/models/Barang';
 import Supplier from '@/models/Supplier';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
-import { parsePaging, pagedJson } from '@/lib/paging';
+import { hitungBayar } from '@/lib/pembayaran';
+import { parsePaging, pagedJson, isReport, DEFAULT_LIMIT, MAX_LIMIT, REPORT_MAX_LIMIT } from '@/lib/paging';
+
+/**
+ * Field yang dicetak laporan pembelian (`?report=1`): union kebutuhan halaman
+ * /dashboard/laporan/pembelian/*.
+ */
+const REPORT_FIELDS =
+  'refNo tanggal supplierId supplierNama supplierAlamat pembayaran operator disc ppn grandTotal';
+const REPORT_ITEM_FIELDS =
+  'items.barangId items.namaBarang items.satuan items.satuanType items.isi items.qty ' +
+  'items.hrgBeli items.disc items.rupiah';
 
 const MAX_RETRY_REFNO = 3;
 
@@ -81,11 +92,17 @@ export async function GET(req: NextRequest) {
 
   // items hanya dipakai pemanggil yang memintanya (picker return pembelian & laporan).
   const includeItems = searchParams.get('includeItems') === '1';
+  const report = isReport(searchParams);
+  const select = report
+    ? `${REPORT_FIELDS}${includeItems ? ` ${REPORT_ITEM_FIELDS}` : ''}`
+    : includeItems ? '' : '-items';
 
-  return pagedJson(TransaksiBeli, filter, parsePaging(searchParams), {
-    sort: { tanggal: -1, createdAt: -1 },
-    select: includeItems ? '' : '-items',
-  });
+  return pagedJson(
+    TransaksiBeli,
+    filter,
+    parsePaging(searchParams, DEFAULT_LIMIT, report ? REPORT_MAX_LIMIT : MAX_LIMIT),
+    { sort: { tanggal: -1, createdAt: -1 }, select }
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -115,6 +132,11 @@ export async function POST(req: NextRequest) {
 
   const tanggalDate = tanggal ? new Date(tanggal) : new Date();
 
+  // Nominal bayar & kembalian dihitung ulang di server, bukan dipercaya dari klien.
+  const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar);
+  if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
+  const { bayar, kembalian } = hasilBayar;
+
   let lastError: unknown = null;
   for (let attempt = 0; attempt < MAX_RETRY_REFNO; attempt++) {
     const mongoSession = await mongoose.startSession();
@@ -142,6 +164,8 @@ export async function POST(req: NextRequest) {
           kasId: kasId || '',
           kasMutasi,
           hutangMutasi,
+          bayar,
+          kembalian,
           pembayaran,
           grandTotal: grandTotal || 0,
           disc: disc || 0,

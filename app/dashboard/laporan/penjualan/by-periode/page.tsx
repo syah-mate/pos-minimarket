@@ -436,13 +436,18 @@ export default function LaporanPenjualanByPeriodePage() {
       if (tglDari) params.set('tglDari', addDays(tglDari, -1));
       if (tglSampai) params.set('tglSampai', addDays(tglSampai, 1));
       if (jenis !== SEMUA) params.set('jenis', jenis);
+      // Filter pembayaran & kasir ikut disaring di server supaya transaksi yang
+      // nanti dibuang tidak ikut diunduh. Saringan di bawah tetap dijalankan.
+      if (bayar !== SEMUA) params.set('bayar', bayar);
+      if (operator !== SEMUA) params.set('operator', operator);
       params.set('includeItems', '1');
+      params.set('report', '1');
 
       // Item hanya menyimpan barangId (_id), sedangkan laporan mencetak kode
       // barang — master barang diambil sekali lalu dipetakan.
       const [transaksi, barang] = await Promise.all([
-        fetchAllPages<TransaksiJualDoc>(`/api/transaksi-jual?${params.toString()}`, undefined, 200, 200),
-        fetchAllPages<BarangRef>('/api/barang?fields=stok', undefined, 200, 200),
+        fetchAllPages<TransaksiJualDoc>(`/api/transaksi-jual?${params.toString()}`, undefined, 500, 200),
+        fetchAllPages<BarangRef>('/api/barang?fields=ref&report=1', undefined, 1000, 200),
       ]);
 
       const byId = new Map(barang.map((b) => [String(b._id), b]));

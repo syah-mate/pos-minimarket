@@ -30,6 +30,18 @@ const STOK_FIELDS =
  */
 const SUPPLIER_FIELDS = "_id kode nama supplier";
 
+/**
+ * Field untuk laporan penjualan/pembelian (`?fields=ref`): cukup untuk memetakan
+ * `barangId` item transaksi ke kode, nama, dan HPP yang dicetak.
+ */
+const REF_FIELDS = "_id kode nama hargaBeli";
+
+/**
+ * Batas halaman untuk laporan (`?report=1`) yang membaca seluruh master barang
+ * dengan field ramping — halaman besar = lebih sedikit round trip.
+ */
+const REPORT_MAX_LIMIT = 1000;
+
 /** Batas halaman untuk mode infinite scroll — `skip` dalam tidak boleh jadi lubang performa baru. */
 const MAX_PAGE = 200;
 
@@ -57,7 +69,11 @@ export async function GET(request: NextRequest) {
     const url = request.nextUrl;
     const q = (url.searchParams.get("q") ?? "").trim();
     const page = Math.min(MAX_PAGE, Math.max(1, parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
-    const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get("limit") ?? "50", 10) || 50));
+    // Halaman besar hanya untuk laporan yang meminta field ramping — dokumen
+    // barang utuh × 1000 terlalu berat untuk satu response.
+    const maxLimit =
+      url.searchParams.get("report") === "1" && url.searchParams.get("fields") ? REPORT_MAX_LIMIT : 200;
+    const limit = Math.min(maxLimit, Math.max(1, parseInt(url.searchParams.get("limit") ?? "50", 10) || 50));
     const skip = (page - 1) * limit;
     // Picker tidak memakai `total`, dan countDocuments memindai seluruh koleksi
     // di setiap ketikan — ini beban terbesar endpoint ini.
@@ -70,6 +86,8 @@ export async function GET(request: NextRequest) {
         ? STOK_FIELDS
         : fields === "supplier"
         ? SUPPLIER_FIELDS
+        : fields === "ref"
+        ? REF_FIELDS
         : "";
     // Client meneruskan `deep=1` untuk halaman berikutnya dari query yang
     // halaman pertamanya sudah jatuh ke jalur fallback.

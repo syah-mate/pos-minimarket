@@ -44,6 +44,10 @@ export interface ITransaksiBeli extends Document {
   disc: number;
   ppn: number;
   grandTotal: number;
+  /** Nominal uang yang diserahkan ke supplier (Cash). 0 = tempo / tidak tercatat. */
+  bayar: number;
+  /** bayar - grandTotal, dihitung server. */
+  kembalian: number;
   lunas: number;
   hutang: number;
   lunasTanggal: Date | null;
@@ -99,6 +103,8 @@ const TransaksBeliSchema = new Schema<ITransaksiBeli>(
     disc:           { type: Number, default: 0 },
     ppn:            { type: Number, default: 0 },
     grandTotal:     { type: Number, default: 0 },
+    bayar:          { type: Number, default: 0 },
+    kembalian:      { type: Number, default: 0 },
     lunas:          { type: Number, default: 0 },
     hutang:         { type: Number, default: 0 },
     lunasTanggal:   { type: Date, default: null },

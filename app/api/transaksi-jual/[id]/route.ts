@@ -6,6 +6,7 @@ import Pelanggan from '@/models/Pelanggan';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 import { stokQty } from '@/lib/satuan';
+import { hitungBayar } from '@/lib/pembayaran';
 
 export async function GET(
   _: NextRequest,
@@ -36,6 +37,11 @@ export async function PUT(
   const body = await req.json();
   const { items = [], pembayaran, grandTotal, pelangganId, kasId } = body;
 
+  // Validasi bayar SEBELUM stok/piutang/kas lama di-revert.
+  const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar);
+  if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
+  const { bayar, kembalian } = hasilBayar;
+
   // Revert stok lama
   for (const item of old.items) {
     if (!item.barangId || !item.qty) continue;
@@ -54,7 +60,7 @@ export async function PUT(
   const piutang = pembayaran !== 'Cash' ? grandTotal : 0;
   const kasMutasi = pembayaran === 'Cash' && kasId && grandTotal > 0 ? grandTotal : 0;
   const updated = await TransaksiJual.findByIdAndUpdate(
-    id, { ...body, piutang, kasMutasi }, { new: true, runValidators: true }
+    id, { ...body, piutang, kasMutasi, bayar, kembalian }, { new: true, runValidators: true }
   );
 
   // Apply kas baru

@@ -296,12 +296,13 @@ export default function LaporanPembelianByPeriodePage() {
       if (tglDari) params.set('tglDari', tglDari);
       if (tglSampai) params.set('tglSampai', tglSampai);
       params.set('includeItems', '1');
+      params.set('report', '1');
 
       // Laporan tidak boleh terpotong halaman: ambil seluruh periode.
       const transaksi = await fetchAllPages<TransaksiBeliDoc>(
         `/api/transaksi-beli?${params.toString()}`,
         undefined,
-        200,
+        500,
         200
       );
 

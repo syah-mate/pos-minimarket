@@ -40,6 +40,10 @@ export interface ITransaksiJual extends Document {
   disc: number;
   ppn: number;
   grandTotal: number;
+  /** Nominal uang yang diserahkan pelanggan (Cash). 0 = tempo / tidak tercatat. */
+  bayar: number;
+  /** bayar - grandTotal, dihitung server. */
+  kembalian: number;
   piutang: number;
   lunasPiutang: number;
   piutangLunasTanggal: Date | null;
@@ -90,6 +94,8 @@ const TransaksiJualSchema = new Schema<ITransaksiJual>(
     disc:           { type: Number, default: 0 },
     ppn:            { type: Number, default: 0 },
     grandTotal:     { type: Number, default: 0 },
+    bayar:          { type: Number, default: 0 },
+    kembalian:      { type: Number, default: 0 },
     piutang:           { type: Number, default: 0 },
     lunasPiutang:      { type: Number, default: 0 },
     piutangLunasTanggal:  { type: Date, default: null },

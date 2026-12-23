@@ -5,6 +5,7 @@ import Barang from '@/models/Barang';
 import Supplier from '@/models/Supplier';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
+import { hitungBayar } from '@/lib/pembayaran';
 
 export async function GET(
   _: NextRequest,
@@ -35,6 +36,11 @@ export async function PUT(
   const body = await req.json();
   const { items = [], updateHargaJual, supplierId, pembayaran, grandTotal, kasId } = body;
 
+  // Validasi bayar SEBELUM stok/hutang/kas lama di-revert.
+  const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar);
+  if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
+  const { bayar, kembalian } = hasilBayar;
+
   // Revert stok dari items lama
   for (const item of old.items) {
     if (!item.barangId) continue;
@@ -60,7 +66,7 @@ export async function PUT(
 
   const updated = await TransaksiBeli.findByIdAndUpdate(
     id,
-    { ...body, lunas, hutang, kasMutasi, hutangMutasi },
+    { ...body, lunas, hutang, kasMutasi, hutangMutasi, bayar, kembalian },
     { new: true, runValidators: true }
   );
 

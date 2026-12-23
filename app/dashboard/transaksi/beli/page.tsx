@@ -10,6 +10,7 @@ import { useInfiniteScrollSentinel } from '@/app/hooks/useInfiniteScrollSentinel
 import SatuanPicker from '@/components/SatuanPicker';
 import { getSatuanList, type SatuanItem } from '@/lib/satuan';
 import ReceiptPdfViewer from '@/components/ReceiptPdfViewer';
+import PembayaranModal from '@/components/PembayaranModal';
 import type { ReceiptData } from '@/types/receipt';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -124,6 +125,8 @@ interface ReceiptBeliDoc {
   disc?: number;
   ppn?: number;
   grandTotal?: number;
+  bayar?: number;
+  kembalian?: number;
   hutang?: number;
 }
 
@@ -162,6 +165,10 @@ function receiptFromBeliDoc(doc: ReceiptBeliDoc): ReceiptData {
     discount: discAmt,
     tax: ppnAmt,
     total,
+    // Bayar/Kembali hanya untuk pembelian Cash yang nominal bayarnya tercatat.
+    ...((doc.pembayaran || 'Cash') === 'Cash' && Number(doc.bayar) > 0
+      ? { paid: Number(doc.bayar), change: Number(doc.kembalian || 0) }
+      : {}),
     remaining,
     status: remaining > 0 ? 'Hutang' : 'Lunas',
     footer: doc.pembayaran && doc.pembayaran !== 'Cash' ? `Pembayaran: Tempo ${doc.pembayaran}` : 'Pembayaran: Cash',
@@ -395,17 +402,20 @@ function KasPicker({
 // ─── Barang Picker ─────────────────────────────────────────────────────────────
 
 function BarangPicker({
+  initialQ = '',
   onSelect,
   onClose,
   onAddBarang,
   refreshKey,
 }: {
+  /** Teks awal pencarian (dari kolom nama barang di kasir). */
+  initialQ?: string;
   onSelect: (b: BarangOption) => void;
   onClose: () => void;
   onAddBarang: () => void;
   refreshKey: number;
 }) {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initialQ);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const selectedRowRef = useRef<HTMLTableRowElement>(null);
@@ -417,10 +427,13 @@ function BarangPicker({
   const { rootRef: listContainerRef, sentinelRef } =
     useInfiniteScrollSentinel<HTMLDivElement, HTMLTableRowElement>(loadMore, hasMore);
 
+  // Buka dengan teks yang sudah diketik di kolom nama barang kasir, supaya
+  // tidak perlu mengetik ulang. Kursor di akhir teks untuk lanjut mempersempit.
   useEffect(() => {
-    inputRef.current?.focus();
-    searchNow('');
-  }, [searchNow]);
+    const el = inputRef.current;
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    searchNow(initialQ);
+  }, [searchNow, initialQ]);
 
   // Guard `> 0` supaya tidak menembak fetch kedua saat mount (efek di atas sudah
   // memuat halaman pertama).
@@ -614,6 +627,14 @@ export default function BeliPage() {
   const [receipt, setReceipt] = useState<{ data: ReceiptData | null; loading?: boolean; error?: string } | null>(null);
   const closeReceipt = useCallback(() => setReceipt(null), []);
 
+  // Popup pembayaran (muncul saat Simpan / F8). `bayarAwal` = nominal tersimpan
+  // saat mengedit transaksi lama.
+  const [showBayar, setShowBayar] = useState(false);
+  const [bayarAwal, setBayarAwal] = useState(0);
+  const [bayarError, setBayarError] = useState('');
+  const showBayarRef = useRef(showBayar);
+  showBayarRef.current = showBayar;
+
   // Items state
   const [items, setItems] = useState<ItemRow[]>([emptyRow()]);
   const [activeRow, setActiveRow] = useState(0);
@@ -677,6 +698,8 @@ export default function BeliPage() {
   const [showSupplierPicker, setShowSupplierPicker] = useState(false);
   const [showKasPicker, setShowKasPicker] = useState(false);
   const [showBarangPicker, setShowBarangPicker] = useState(false);
+  // Query awal picker barang: teks yang diketik di kolom nama barang sebelum Enter.
+  const [barangPickerQ, setBarangPickerQ] = useState('');
   // Pemilih satuan untuk baris yang sudah berisi barang.
   const [satuanPicker, setSatuanPicker] = useState<{ row: number; barang: BarangOption } | null>(null);
   const [targetRow, setTargetRow] = useState(0);
@@ -730,7 +753,7 @@ export default function BeliPage() {
     setKasId(''); setKasKode(''); setKasNama(''); setKasSaldo(0);
     setKeterangan(''); setPembayaran('Cash'); setTempoHari(0);
     setDisc(0); setPpn(0); setCetakBarcode(false);
-    setUpdateHargaJual(true); setCetakNota(false);
+    setUpdateHargaJual(true); setCetakNota(false); setBayarAwal(0);
     setItems([emptyRow()]); setActiveRow(0); setActiveCol(1); setNumberBuffer(null);
     setError('');
     setShowForm(true);
@@ -760,6 +783,7 @@ export default function BeliPage() {
     setCetakBarcode(doc.cetakBarcode || false);
     setUpdateHargaJual(doc.updateHargaJual || false);
     setCetakNota(false);
+    setBayarAwal(Number(doc.bayar) || 0);
     const loadedItems: ItemRow[] = (doc.items || []).map((item: Omit<ItemRow, '_key'>) => ({
       ...item,
       _key: Math.random().toString(36).slice(2),
@@ -998,7 +1022,9 @@ export default function BeliPage() {
 
   // ── Save ───────────────────────────────────────────────────────────────────
 
-  async function handleSave() {
+  // Simpan (tombol / F8): validasi form, lalu buka popup pembayaran. Transaksi
+  // baru benar-benar disimpan dari tombol di popup (simpanTransaksi).
+  function handleSave() {
     setError('');
     const validItems = items.filter(r => r.barangId && r.qty > 0);
     if (validItems.length === 0) {
@@ -1009,6 +1035,13 @@ export default function BeliPage() {
       setError('Pilih kas pembayaran untuk pembelian Cash.');
       return;
     }
+    setBayarError('');
+    setShowBayar(true);
+  }
+
+  async function simpanTransaksi(bayar: number, kembalian: number, cetak: boolean) {
+    setBayarError('');
+    const validItems = items.filter(r => r.barangId && r.qty > 0);
     setSaving(true);
     try {
       const resolvedTempoHari = pembayaran === '1 Minggu' ? 7
@@ -1026,6 +1059,7 @@ export default function BeliPage() {
         tempoHari: resolvedTempoHari,
         tempo: jatuhTempo,
         disc, ppn, subtotal, grandTotal,
+        bayar, kembalian,
         items: validItems.map(({ _key, hasExpired, ...r }) => ({
           ...r,
           expired: r.expired ? new Date(r.expired) : null,
@@ -1042,12 +1076,15 @@ export default function BeliPage() {
         body: JSON.stringify(body),
       });
       const data = await res.json();
-      if (!res.ok) { setError(data.error || 'Gagal menyimpan.'); return; }
+      if (!res.ok) { setBayarError(data.error || 'Gagal menyimpan.'); return; }
+      setShowBayar(false);
       setShowForm(false);
       setEditId(null);
       fetchList();
-      // Tampilkan nota sebagai PDF 80mm; cetak lewat PDF viewer.
-      if (cetakNota) setReceipt({ data: receiptFromBeliDoc(data) });
+      // Tampilkan kuitansi sebagai PDF 80mm; cetak lewat PDF viewer.
+      if (cetak) setReceipt({ data: receiptFromBeliDoc(data) });
+    } catch (e) {
+      setBayarError((e as Error).message || 'Gagal menyimpan.');
     } finally {
       setSaving(false);
     }
@@ -1089,8 +1126,8 @@ export default function BeliPage() {
     if (!showForm) return;
 
     function handleKeyDown(e: KeyboardEvent) {
-      // Modal edit barang terbuka → biarkan modal yang menangani keyboard.
-      if (editBarangOpenRef.current) return;
+      // Modal edit barang / popup pembayaran terbuka → biarkan modal yang menangani keyboard.
+      if (editBarangOpenRef.current || showBayarRef.current) return;
 
       // F2 → Edit data barang di baris aktif.
       if (e.key === 'F2') {
@@ -1141,6 +1178,7 @@ export default function BeliPage() {
         if (activeCol === 1) {
           commitBuffer();
           setTargetRow(activeRow);
+          setBarangPickerQ('');
           setShowBarangPicker(true);
         } else if (activeCol === SATUAN_COL) {
           openSatuanPicker(activeRow);
@@ -1525,7 +1563,7 @@ export default function BeliPage() {
                             }
                             if (e.key !== 'Enter') return;
                             const code = scanInput.trim();
-                            if (!code) { setTargetRow(idx); setShowBarangPicker(true); return; }
+                            if (!code) { setTargetRow(idx); setBarangPickerQ(''); setShowBarangPicker(true); return; }
                             const res = await fetch('/api/barang?q=' + encodeURIComponent(code) + '&limit=5&fields=picker&count=0');
                             const json = await res.json();
                             const list: BarangOption[] = json.data || [];
@@ -1533,11 +1571,14 @@ export default function BeliPage() {
                             if (exact) {
                               handleBarangExactMatch(idx, exact);
                             } else {
+                              // Tidak ada kode yang persis sama → buka picker
+                              // yang langsung terfilter dengan teks ketikan.
                               setTargetRow(idx);
+                              setBarangPickerQ(code);
                               setShowBarangPicker(true);
                             }
                           }}
-                          onClick={() => { setActiveRow(idx); setActiveCol(1); if (!isActiveRow) { setTargetRow(idx); setShowBarangPicker(true); } }}
+                          onClick={() => { setActiveRow(idx); setActiveCol(1); if (!isActiveRow) { setTargetRow(idx); setBarangPickerQ(''); setShowBarangPicker(true); } }}
                           className={`w-full px-2 py-0.5 bg-transparent text-gray-900 text-xs cursor-pointer outline-none ${isEmpty ? '' : 'placeholder:text-gray-900'}`}
                         />
                       </td>
@@ -1768,6 +1809,7 @@ export default function BeliPage() {
       )}
       {showBarangPicker && (
         <BarangPicker
+          initialQ={barangPickerQ}
           onSelect={handleSelectBarang}
           onClose={() => setShowBarangPicker(false)}
           onAddBarang={() => setShowAddBarangModal(true)}
@@ -1800,6 +1842,21 @@ export default function BeliPage() {
           onClose={() => setEditBarang(null)}
           onSave={handleUpdateBarang}
           saving={savingBarang}
+        />
+      )}
+      {/* ── POPUP PEMBAYARAN (Simpan / F8) ── */}
+      {showBayar && (
+        <PembayaranModal
+          jenisLabel="PEMBELIAN"
+          total={grandTotal}
+          isCash={pembayaran === 'Cash'}
+          pembayaranLabel={pembayaran === 'Custom' ? `Tempo ${tempoHari} hari` : `Tempo ${pembayaran}`}
+          initialBayar={bayarAwal}
+          defaultCetak={cetakNota}
+          saving={saving}
+          error={bayarError}
+          onConfirm={simpanTransaksi}
+          onClose={() => setShowBayar(false)}
         />
       )}
       {receipt && (

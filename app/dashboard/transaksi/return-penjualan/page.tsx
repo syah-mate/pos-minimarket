@@ -82,14 +82,18 @@ function PelangganPicker({ onSelect, onClose }: {
   const [list, setList] = useState<PelangganOption[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Cari di server: daftar pelanggan dipaginasi, jadi filter di client hanya
+  // melihat 100 baris pertama dan pelanggan lain tidak pernah ketemu.
+  const fetchList = (query: string) => {
+    fetch(`/api/pelanggan?q=${encodeURIComponent(query.trim())}&limit=100`)
+      .then(r => r.json()).then(j => setList(pickList<PelangganOption>(j)));
+  };
+  const debouncedFetch = useDebouncedCallback(fetchList, 250);
   useEffect(() => {
     inputRef.current?.focus();
-    fetch('/api/pelanggan?limit=100').then(r => r.json()).then(j => setList(pickList<PelangganOption>(j)));
+    fetchList('');
   }, []);
-
-  const filtered = list.filter(p =>
-    p.nama.toLowerCase().includes(q.toLowerCase()) || p.kode.toLowerCase().includes(q.toLowerCase())
-  );
+  const filtered = list;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
@@ -99,7 +103,7 @@ function PelangganPicker({ onSelect, onClose }: {
           <button onClick={onClose} className="hover:text-red-300">✕</button>
         </div>
         <div className="p-2 border-b">
-          <input ref={inputRef} value={q} onChange={e => setQ(e.target.value)}
+          <input ref={inputRef} value={q} onChange={e => { setQ(e.target.value); debouncedFetch(e.target.value); }}
             placeholder="Cari kode / nama..." className="border rounded px-2 py-1 text-xs w-full" />
         </div>
         <div className="overflow-auto flex-1">

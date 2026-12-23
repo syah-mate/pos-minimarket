@@ -9,6 +9,7 @@ import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
 import { useInfiniteScrollSentinel } from '@/app/hooks/useInfiniteScrollSentinel';
 import ReceiptPdfViewer from '@/components/ReceiptPdfViewer';
+import PembayaranModal from '@/components/PembayaranModal';
 import SatuanPicker from '@/components/SatuanPicker';
 import { getSatuanList, type SatuanItem } from '@/lib/satuan';
 import type { ReceiptData } from '@/types/receipt';
@@ -305,14 +306,16 @@ function KaryawanPicker({ onSelect, onClose }: {
 
 // ─── Barang Picker ─────────────────────────────────────────────────────────────
 
-function BarangPicker({ jenis, onSelect, onClose, onAddBarang, refreshKey }: {
+function BarangPicker({ jenis, initialQ = '', onSelect, onClose, onAddBarang, refreshKey }: {
   jenis: JenisJual;
+  /** Teks awal pencarian (dari kolom nama barang di kasir). */
+  initialQ?: string;
   onSelect: (b: BarangOption) => void;
   onClose: () => void;
   onAddBarang: () => void;
   refreshKey: number;
 }) {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initialQ);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const selectedRowRef = useRef<HTMLTableRowElement>(null);
@@ -324,7 +327,13 @@ function BarangPicker({ jenis, onSelect, onClose, onAddBarang, refreshKey }: {
   const { rootRef: listContainerRef, sentinelRef } =
     useInfiniteScrollSentinel<HTMLDivElement, HTMLTableRowElement>(loadMore, hasMore);
 
-  useEffect(() => { inputRef.current?.focus(); searchNow(''); }, [searchNow]);
+  // Buka dengan teks yang sudah diketik di kolom nama barang kasir, supaya
+  // tidak perlu mengetik ulang. Kursor di akhir teks untuk lanjut mempersempit.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    searchNow(initialQ);
+  }, [searchNow, initialQ]);
 
   // Refetch when refreshKey changes
   useEffect(() => {
@@ -588,6 +597,8 @@ interface ReceiptSourceDoc {
   disc?: number;
   ppn?: number;
   grandTotal?: number;
+  bayar?: number;
+  kembalian?: number;
   piutang?: number;
   lunasPiutang?: number;
 }
@@ -627,6 +638,10 @@ function receiptFromDoc(doc: ReceiptSourceDoc): ReceiptData {
     discount: discAmt,
     tax: ppnAmt,
     total,
+    // Bayar/Kembali hanya untuk transaksi Cash yang nominal bayarnya tercatat.
+    ...(!isKredit && Number(doc.bayar) > 0
+      ? { paid: Number(doc.bayar), change: Number(doc.kembalian || 0) }
+      : {}),
     remaining,
     status: remaining > 0 ? 'Hutang' : 'Lunas',
   };
@@ -668,6 +683,14 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const [disc, setDisc] = useState(0);
   const [ppn, setPpn] = useState(0);
   const [cetakNota, setCetakNota] = useState(true);
+
+  // Popup pembayaran (muncul saat Simpan / F8). `bayarAwal` = nominal tersimpan
+  // saat mengedit transaksi lama.
+  const [showBayar, setShowBayar] = useState(false);
+  const [bayarAwal, setBayarAwal] = useState(0);
+  const [bayarError, setBayarError] = useState('');
+  const showBayarRef = useRef(showBayar);
+  showBayarRef.current = showBayar;
 
   // Struk yang sedang ditampilkan di PDF viewer (setelah simpan / dari daftar).
   const [receipt, setReceipt] = useState<{ data: ReceiptData | null; loading?: boolean; error?: string } | null>(null);
@@ -732,6 +755,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const [showPelangganPicker, setShowPelangganPicker] = useState(false);
   const [showKasPicker, setShowKasPicker] = useState(false);
   const [showBarangPicker, setShowBarangPicker] = useState(false);
+  // Query awal picker barang: teks yang diketik di kolom nama barang sebelum Enter.
+  const [barangPickerQ, setBarangPickerQ] = useState('');
   const [showKaryawanPicker, setShowKaryawanPicker] = useState(false);
   const [showCabangPicker, setShowCabangPicker] = useState(false);
   const [targetRow, setTargetRow] = useState(0);
@@ -907,7 +932,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setKasId(defaultKas?._id ?? ''); setKasKode(defaultKas?.kode ?? ''); setKasNama(defaultKas?.nama ?? '');
     setCabangId(''); setCabangKode(''); setCabangNama('');
     setSpg(''); setPembayaran('Cash'); setTempoHari(0); setKeterangan('');
-    setDisc(0); setPpn(0); setCetakNota(true);
+    setDisc(0); setPpn(0); setCetakNota(true); setBayarAwal(0);
     setItems([emptyRow()]); setActiveRow(0); setActiveCol(1); setNumberBuffer(null); setError('');
     setShowForm(true);
   }
@@ -926,6 +951,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setTempoHari(doc.tempoHari || 0);
     setKeterangan(doc.keterangan || '');
     setDisc(doc.disc || 0); setPpn(doc.ppn || 0); setCetakNota(doc.cetakNota ?? true);
+    setBayarAwal(Number(doc.bayar) || 0);
     const loadedItems: ItemRow[] = (doc.items || []).map((it: Omit<ItemRow, '_key'>) => ({
       ...it, isi: it.isi || 1, _key: Math.random().toString(36).slice(2),
     }));
@@ -984,11 +1010,20 @@ function JualBaseContent({ jenis }: JualBaseProps) {
 
   // ── Save ───────────────────────────────────────────────────────────────────
 
-  async function handleSave() {
+  // Simpan (tombol / F8): validasi form, lalu buka popup pembayaran. Transaksi
+  // baru benar-benar disimpan dari tombol di popup (simpanTransaksi).
+  function handleSave() {
     setError('');
     const validItems = items.filter(r => r.barangId && r.qty > 0);
     if (validItems.length === 0) { setError('Minimal 1 item barang harus diisi.'); return; }
     if (pembayaran === 'Cash' && !kasId) { setError('Pilih kas penerimaan untuk pembayaran Cash.'); return; }
+    setBayarError('');
+    setShowBayar(true);
+  }
+
+  async function simpanTransaksi(bayar: number, kembalian: number, cetak: boolean) {
+    setBayarError('');
+    const validItems = items.filter(r => r.barangId && r.qty > 0);
     setSaving(true);
     try {
       const resolvedTempoHari = pembayaran === '1 Minggu' ? 7
@@ -1004,7 +1039,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         refNo, tanggal, jenis, pelangganId, pelangganKode, pelangganNama, pelangganAlamat,
         kasId, kasKode, kasNama, spg, pembayaran, tempoHari: resolvedTempoHari, jatuhTempo, keterangan,
         cabangId, cabangKode, cabangNama,
-        disc, ppn, subtotal, grandTotal, cetakNota,
+        disc, ppn, subtotal, grandTotal, cetakNota: cetak,
+        bayar, kembalian,
         items: validItems.map(({ _key, ...r }) => r),
         operator: 'admin',
       };
@@ -1017,12 +1053,15 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       });
       const text = await res.text();
       const data = text ? JSON.parse(text) : {};
-      if (!res.ok) { setError(data.error || 'Gagal menyimpan.'); return; }
+      if (!res.ok) { setBayarError(data.error || 'Gagal menyimpan.'); return; }
 
-      // Tampilkan struk sebagai PDF 80mm; cetak lewat PDF viewer.
-      if (cetakNota) setReceipt({ data: receiptFromDoc(data) });
+      setShowBayar(false);
+      // Tampilkan kuitansi sebagai PDF 80mm; cetak lewat PDF viewer.
+      if (cetak) setReceipt({ data: receiptFromDoc(data) });
 
       setShowForm(false); setEditId(null); fetchList();
+    } catch (e) {
+      setBayarError((e as Error).message || 'Gagal menyimpan.');
     } finally {
       setSaving(false);
     }
@@ -1063,6 +1102,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     if (!showForm) return;
 
     function handleKeyDown(e: KeyboardEvent) {
+      // Popup pembayaran terbuka → popup yang menangani keyboard.
+      if (showBayarRef.current) return;
       // F8 → Save. F12 → buka picker Kas. Dicek sebelum guard input agar tetap
       // jalan walau fokus sedang berada di input scan barcode / kolom lain.
       if (e.key === 'F8') {
@@ -1113,6 +1154,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         if (activeCol === 1) {
           commitBuffer();
           setTargetRow(activeRow);
+          setBarangPickerQ('');
           setShowBarangPicker(true);
         } else if (activeCol === SATUAN_COL) {
           openSatuanPicker(activeRow);
@@ -1183,7 +1225,9 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   // ─── Render ────────────────────────────────────────────────────────────────
 
   const jenisLabel = jenis === 'toko' ? 'TOKO' : jenis === 'partai' ? 'PARTAI' : 'CABANG';
-  const listCols = ['NO. FAKTUR','TANGGAL','KODE PELANGGAN','NAMA PELANGGAN','ALAMAT PELANGGAN','OPERATOR','JUMLAH','PEMBAYARAN','JATUH TEMPO','KETERANGAN'];
+  // Kolom kode/nama/alamat pelanggan & jatuh tempo disembunyikan dari daftar
+  // (datanya tetap tersimpan dan tetap bisa dicari lewat kolom Cari).
+  const listCols = ['NO. FAKTUR','TANGGAL','OPERATOR','JUMLAH','PEMBAYARAN','KETERANGAN'];
 
   return (
     <>
@@ -1211,7 +1255,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                 </tr>
               </thead>
               <tbody>
-                {loadingList && <tr><td colSpan={11} className="text-center py-10 text-gray-400">Memuat...</td></tr>}
+                {loadingList && <tr><td colSpan={listCols.length + 1} className="text-center py-10 text-gray-400">Memuat...</td></tr>}
                 {!loadingList && list.map((t, i) => (
                   <tr key={t._id}
                     onClick={() => setSelectedId(t._id === selectedId ? null : t._id)}
@@ -1221,18 +1265,12 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                     <td className="px-2 py-1 border-r border-gray-200 whitespace-nowrap">
                       {t.tanggal ? new Date(t.tanggal).toLocaleDateString('id-ID') : ''}
                     </td>
-                    <td className="px-2 py-1 border-r border-gray-200">{t.pelangganKode}</td>
-                    <td className="px-2 py-1 border-r border-gray-200">{t.pelangganNama}</td>
-                    <td className="px-2 py-1 border-r border-gray-200">{t.pelangganAlamat}</td>
                     <td className="px-2 py-1 border-r border-gray-200">{t.operator}</td>
                     <td className="px-2 py-1 border-r border-gray-200 text-right">{fmt(t.grandTotal)}</td>
                     <td className="px-2 py-1 border-r border-gray-200 whitespace-nowrap">
                       {t.pembayaran === 'Cash'
                         ? <span className="text-green-700 font-semibold">Cash</span>
                         : <span className="text-orange-600 font-semibold">{t.pembayaran}</span>}
-                    </td>
-                    <td className="px-2 py-1 border-r border-gray-200 whitespace-nowrap text-red-600">
-                      {t.jatuhTempo ? new Date(t.jatuhTempo).toLocaleDateString('id-ID') : ''}
                     </td>
                     <td className="px-2 py-1 border-r border-gray-200">{t.keterangan}</td>
                     <td className="px-2 py-1 border-r border-gray-200 text-center">
@@ -1246,7 +1284,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                   </tr>
                 ))}
                 {!loadingList && list.length === 0 && (
-                  <tr><td colSpan={11} className="text-center py-16 text-gray-400 italic">&lt;No data to display&gt;</td></tr>
+                  <tr><td colSpan={listCols.length + 1} className="text-center py-16 text-gray-400 italic">&lt;No data to display&gt;</td></tr>
                 )}
               </tbody>
             </table>
@@ -1461,7 +1499,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                               }
                               if (e.key !== 'Enter') return;
                               const code = scanInput.trim();
-                              if (!code) { setTargetRow(idx); setShowBarangPicker(true); return; }
+                              if (!code) { setTargetRow(idx); setBarangPickerQ(''); setShowBarangPicker(true); return; }
                               // Try exact kode match
                               const res = await fetch('/api/barang?q=' + encodeURIComponent(code) + '&limit=5&fields=picker&count=0');
                               const json = await res.json();
@@ -1470,11 +1508,14 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                               if (exact) {
                                 addBarangToForm(idx, exact);
                               } else {
+                                // Tidak ada kode yang persis sama → buka picker
+                                // yang langsung terfilter dengan teks ketikan.
                                 setTargetRow(idx);
+                                setBarangPickerQ(code);
                                 setShowBarangPicker(true);
                               }
                             }}
-                            onClick={() => { setActiveRow(idx); setActiveCol(1); if (!isActiveRow) { setTargetRow(idx); setShowBarangPicker(true); } }}
+                            onClick={() => { setActiveRow(idx); setActiveCol(1); if (!isActiveRow) { setTargetRow(idx); setBarangPickerQ(''); setShowBarangPicker(true); } }}
                             className={`w-full px-2 py-0.5 bg-transparent text-gray-900 text-xs cursor-pointer outline-none ${isEmpty ? '' : 'placeholder:text-gray-900'}`} />
                           {isActiveRow && row.barangId && (
                             <div className="absolute left-0 bottom-full flex gap-0 text-[10px] z-10 pointer-events-none mb-0.5">
@@ -1628,7 +1669,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       {showPelangganPicker && <PelangganPicker onSelect={handleSelectPelanggan} onClose={() => setShowPelangganPicker(false)} />}
       {showKasPicker && <KasPicker onSelect={handleSelectKas} onClose={() => setShowKasPicker(false)} />}
       {showKaryawanPicker && <KaryawanPicker onSelect={handleSelectKaryawan} onClose={() => setShowKaryawanPicker(false)} />}
-      {showBarangPicker && <BarangPicker jenis={jenis} onSelect={handleSelectBarang} onClose={() => setShowBarangPicker(false)} onAddBarang={() => setShowAddBarangModal(true)} refreshKey={barangRefreshKey} />}
+      {showBarangPicker && <BarangPicker jenis={jenis} initialQ={barangPickerQ} onSelect={handleSelectBarang} onClose={() => setShowBarangPicker(false)} onAddBarang={() => setShowAddBarangModal(true)} refreshKey={barangRefreshKey} />}
       {showCabangPicker && <CabangPicker onSelect={handleSelectCabang} onClose={() => setShowCabangPicker(false)} />}
       {satuanPicker && (
         <SatuanPicker
@@ -1649,6 +1690,22 @@ function JualBaseContent({ jenis }: JualBaseProps) {
           onClose={() => setShowAddBarangModal(false)}
           onSave={handleSaveBarang}
           saving={savingBarang}
+        />
+      )}
+
+      {/* ── POPUP PEMBAYARAN (Simpan / F8) ───────────────────────────────── */}
+      {showBayar && (
+        <PembayaranModal
+          jenisLabel="PENJUALAN"
+          total={grandTotal}
+          isCash={pembayaran === 'Cash'}
+          pembayaranLabel={pembayaran === 'Custom' ? `Tempo ${tempoHari} hari` : `Tempo ${pembayaran}`}
+          initialBayar={bayarAwal}
+          defaultCetak={cetakNota}
+          saving={saving}
+          error={bayarError}
+          onConfirm={simpanTransaksi}
+          onClose={() => setShowBayar(false)}
         />
       )}
 

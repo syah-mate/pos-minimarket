@@ -66,6 +66,7 @@ const MENU_GROUPS: MenuGroup[] = [
     label: 'Back Office',
     items: [
       { key: '/dashboard/back-office/koreksi-stok', label: 'Koreksi Stok' },
+      { key: '/dashboard/back-office/mutasi-kas', label: 'Mutasi Kas' },
     ],
   },
   {
@@ -74,6 +75,7 @@ const MENU_GROUPS: MenuGroup[] = [
       { key: '/dashboard/laporan/pembelian', label: 'Laporan Pembelian' },
       { key: '/dashboard/laporan/penjualan', label: 'Laporan Penjualan' },
       { key: '/dashboard/laporan/stok', label: 'Laporan Stok' },
+      { key: '/dashboard/laporan/piutang-pelanggan', label: 'Laporan Piutang Pelanggan' },
       { key: '/dashboard/laporan/laba-rugi', label: 'Laba Rugi' },
     ],
   },

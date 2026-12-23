@@ -171,6 +171,14 @@ function IconTerimaPiutang() {
   );
 }
 
+function IconMutasiKas() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-full h-full">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
+    </svg>
+  );
+}
+
 function IconLaporanPembelian() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-full h-full">
@@ -191,6 +199,14 @@ function IconLaporanStok() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-full h-full">
       <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5m8.25 3v6.75m0 0l-3-3m3 3l3-3M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
+    </svg>
+  );
+}
+
+function IconLaporanPiutang() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-full h-full">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />
     </svg>
   );
 }
@@ -268,6 +284,7 @@ const TABS: NavTab[] = [
         label: 'Tools',
         items: [
           { label: 'Koreksi Stok', href: '/dashboard/back-office/koreksi-stok', icon: <IconKoreksiStok />, allowedRoles: ['admin'] },
+          { label: 'Mutasi Kas',  href: '/dashboard/back-office/mutasi-kas',   icon: <IconMutasiKas />,    allowedRoles: ['admin'] },
           { label: 'Users',       href: '/dashboard/back-office/users',        icon: <IconUsers />,        allowedRoles: ['admin'] },
         ],
       },
@@ -300,7 +317,19 @@ const TABS: NavTab[] = [
               { label: 'By Supplier', href: '/dashboard/laporan/penjualan/by-supplier' },
             ],
           },
-          { label: 'Stok',      href: '/dashboard/laporan/stok',      icon: <IconLaporanStok /> },
+          {
+            label: 'Stok',
+            // colorKey = key hak akses menu "Laporan Stok" yang sudah ada, jadi
+            // user yang punya akses itu otomatis bisa membuka ketiga submenu.
+            colorKey: '/dashboard/laporan/stok',
+            icon: <IconLaporanStok />,
+            subItems: [
+              { label: 'Laporan Stok',  href: '/dashboard/laporan/stok' },
+              { label: 'Koreksi Stok',  href: '/dashboard/laporan/stok/koreksi' },
+              { label: 'Stok Opname',   href: '/dashboard/laporan/stok/opname' },
+            ],
+          },
+          { label: 'Piutang',   href: '/dashboard/laporan/piutang-pelanggan', icon: <IconLaporanPiutang /> },
           { label: 'Laba Rugi', href: '/dashboard/laporan/laba-rugi', icon: <IconLaporanLabaRugi /> },
         ],
       },
@@ -328,6 +357,7 @@ const ICON_COLORS: Record<string, string> = {
   '/dashboard/transaksi/bayar-hutang':          'text-red-700',
   '/dashboard/transaksi/terima-piutang':        'text-teal-600',
   '/dashboard/back-office/koreksi-stok':        'text-indigo-600',
+  '/dashboard/back-office/mutasi-kas':          'text-emerald-600',
   '/dashboard/back-office/users':               'text-violet-600',
   '/dashboard/laporan/pembelian':               'text-blue-700',
   '/dashboard/laporan/pembelian/by-barang':     'text-blue-700',
@@ -339,6 +369,9 @@ const ICON_COLORS: Record<string, string> = {
   '/dashboard/laporan/penjualan/by-periode':    'text-green-600',
   '/dashboard/laporan/penjualan/by-supplier':   'text-green-600',
   '/dashboard/laporan/stok':                    'text-amber-600',
+  '/dashboard/laporan/stok/koreksi':            'text-amber-600',
+  '/dashboard/laporan/stok/opname':             'text-amber-600',
+  '/dashboard/laporan/piutang-pelanggan':       'text-teal-600',
   '/dashboard/laporan/laba-rugi':               'text-rose-600',
 };
 

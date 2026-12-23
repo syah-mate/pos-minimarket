@@ -7,6 +7,18 @@ import Pelanggan from '@/models/Pelanggan';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 import { stokQty } from '@/lib/satuan';
+import { isReport, REPORT_MAX_LIMIT } from '@/lib/paging';
+import { escapeRegex } from '@/lib/searchTokens';
+import { hitungBayar } from '@/lib/pembayaran';
+
+/**
+ * Field yang dicetak laporan penjualan (`?report=1`): union kebutuhan halaman
+ * /dashboard/laporan/penjualan/*. Dokumen transaksi utuh membawa banyak field
+ * yang tidak dipakai laporan (pelanggan, kas, keterangan, dll.).
+ */
+const REPORT_FIELDS = 'refNo tanggal jenis pembayaran operator disc';
+const REPORT_ITEM_FIELDS =
+  'items.barangId items.namaBarang items.qty items.harga items.discRp items.subtotal';
 
 const MAX_RETRY_REFNO = 3;
 
@@ -58,9 +70,24 @@ export async function GET(req: NextRequest) {
     filter.pembayaran = { $ne: 'Cash' };
     filter.piutang = { $gt: 0 };
   }
+  // Filter laporan: `bayar` cash = 'Cash', credit = selain 'Cash' (bertempo).
+  const bayar = searchParams.get('bayar') ?? '';
+  if (!piutangOnly && bayar === 'cash') filter.pembayaran = 'Cash';
+  else if (!piutangOnly && bayar === 'credit') filter.pembayaran = { $ne: 'Cash' };
+  // `operator` dibandingkan seperti di laporan: trim + tidak peka huruf besar.
+  // 'TANPA KASIR' = operator kosong.
+  const operator = (searchParams.get('operator') ?? '').trim();
+  if (operator === 'TANPA KASIR') {
+    // Kosong, null, tidak ada, atau spasi saja — sama seperti trim() di laporan.
+    filter.operator = { $not: /\S/ };
+  } else if (operator) {
+    filter.operator = { $regex: `^\\s*${escapeRegex(operator)}\\s*$`, $options: 'i' };
+  }
 
+  const report = isReport(searchParams);
+  const maxLimit = report ? REPORT_MAX_LIMIT : 100;
   const page = Math.max(1, parseInt(searchParams.get('page') ?? '1', 10) || 1);
-  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') ?? '50', 10) || 50));
+  const limit = Math.min(maxLimit, Math.max(1, parseInt(searchParams.get('limit') ?? '50', 10) || 50));
 
   // Rentang tanggal eksplisit menang. Kalau tidak ada dan user tidak sedang mencari
   // apa pun, batasi 30 hari terakhir supaya halaman kasir tidak menunggu seluruh
@@ -80,10 +107,13 @@ export async function GET(req: NextRequest) {
   // `items` hanya dipakai pemanggil yang memintanya (picker return penjualan).
   // Untuk tampilan daftar, array items yang di-embed adalah bagian terbesar dokumen.
   const includeItems = searchParams.get('includeItems') === '1';
+  const select = report
+    ? `${REPORT_FIELDS}${includeItems ? ` ${REPORT_ITEM_FIELDS}` : ''}`
+    : includeItems ? '' : '-items';
 
   const [data, total] = await Promise.all([
     TransaksiJual.find(filter)
-      .select(includeItems ? '' : '-items')
+      .select(select)
       .sort({ tanggal: -1, createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
@@ -109,6 +139,11 @@ export async function POST(req: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { items = [], pembayaran, grandTotal, pelangganId, tanggal, kasMutasi: _km, ...rest } = body;
   const tanggalDate = tanggal ? new Date(tanggal) : new Date();
+
+  // Nominal bayar & kembalian dihitung ulang di server, bukan dipercaya dari klien.
+  const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar);
+  if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
+  const { bayar, kembalian } = hasilBayar;
 
   // Retry loop for refNo collision
   let lastError: unknown = null;
@@ -154,7 +189,7 @@ export async function POST(req: NextRequest) {
         const [transaksi] = await TransaksiJual.create([{
           ...rest, refNo, tanggal: tanggalDate, pembayaran,
           grandTotal: grandTotal || 0, piutang, items,
-          pelangganId: pelangganId || '', kasMutasi,
+          pelangganId: pelangganId || '', kasMutasi, bayar, kembalian,
         }], { session });
 
         // Tambah saldo kas jika Cash

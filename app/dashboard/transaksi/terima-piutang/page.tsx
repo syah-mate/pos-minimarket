@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { fetchAllPages } from '@/lib/apiList';
 import { pickList } from '@/lib/apiList';
+import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -76,13 +77,18 @@ function PelangganPicker({ onSelect, onClose }: {
   const [q, setQ] = useState('');
   const [list, setList] = useState<PelangganOption[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Cari di server: daftar pelanggan dipaginasi, jadi filter di client hanya
+  // melihat 100 baris pertama dan pelanggan lain tidak pernah ketemu.
+  const fetchList = (query: string) => {
+    fetch(`/api/pelanggan?q=${encodeURIComponent(query.trim())}&limit=100`)
+      .then(r => r.json()).then(j => setList(pickList<PelangganOption>(j)));
+  };
+  const debouncedFetch = useDebouncedCallback(fetchList, 250);
   useEffect(() => {
     inputRef.current?.focus();
-    fetch('/api/pelanggan?limit=100').then(r => r.json()).then(j => setList(pickList<PelangganOption>(j)));
+    fetchList('');
   }, []);
-  const filtered = list.filter(p =>
-    p.nama.toLowerCase().includes(q.toLowerCase()) || p.kode.toLowerCase().includes(q.toLowerCase())
-  );
+  const filtered = list;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div className="bg-white rounded shadow-xl w-175 max-h-[70vh] flex flex-col">
@@ -91,7 +97,7 @@ function PelangganPicker({ onSelect, onClose }: {
           <button onClick={onClose} className="hover:text-red-300">✕</button>
         </div>
         <div className="p-2 border-b">
-          <input ref={inputRef} value={q} onChange={e => setQ(e.target.value)}
+          <input ref={inputRef} value={q} onChange={e => { setQ(e.target.value); debouncedFetch(e.target.value); }}
             placeholder="Cari kode / nama..." className="border rounded px-2 py-1 text-xs w-full" />
         </div>
         <div className="overflow-auto flex-1">
@@ -530,8 +536,8 @@ export default function TerimaPiutangPage() {
 
   async function searchPelangganByKode(kode: string) {
     if (!kode.trim()) { setShowPelangganPicker(true); return; }
-    const res = await fetch('/api/pelanggan?limit=100');
-    const data: PelangganOption[] = await res.json();
+    const res = await fetch(`/api/pelanggan?q=${encodeURIComponent(kode.trim())}&limit=100`);
+    const data = pickList<PelangganOption>(await res.json());
     const found = data.find(p => p.kode.toLowerCase() === kode.toLowerCase());
     if (found) handleSelectPelanggan(found);
     else setShowPelangganPicker(true);
