@@ -49,7 +49,7 @@ export async function GET() {
     ["satuanBeli", "Satuan beli", "DOS, PCS, BTL, KG, LITER, dll"],
     ["satuanJual", "Satuan jual", "PCS, BTL, KG, GR, dll"],
     ["isi", "Isi per satuan beli (angka)", "40"],
-    ["hargaBeli", "Harga beli per satuan beli", "105000"],
+    ["hargaBeli", "Harga beli per satuan beli (dikonversi otomatis)", "105000"],
     ["hargaJualToko", "Harga jual toko / eceran", "3500"],
     ["hargaJualPartai", "Harga jual partai / grosir", "3300"],
     ["hargaJualCabang", "Harga jual cabang", "3400"],

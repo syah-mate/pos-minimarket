@@ -92,6 +92,11 @@ function parseRow(row: Record<string, unknown>) {
     return isNaN(d.getTime()) ? undefined : d;
   };
 
+  // Excel berisi harga per satuan beli; di database hargaBeli per satuan terkecil.
+  const isi = toNum(get("isi"), 1);
+  const hargaBeliPerSatuanBeli = toNum(get("hargabeli") ?? get("harga_beli"));
+  const hargaBeli = isi > 1 ? Math.round(hargaBeliPerSatuanBeli / isi) : hargaBeliPerSatuanBeli;
+
   return {
     kode,
     barcode: String(get("barcode") ?? "").trim(),
@@ -102,8 +107,8 @@ function parseRow(row: Record<string, unknown>) {
     expired: toDate(get("expired")),
     satuanBeli: String(get("satuanbeli") ?? get("satuan_beli") ?? "PCS").trim().toUpperCase(),
     satuanJual: String(get("satuanjual") ?? get("satuan_jual") ?? "PCS").trim().toUpperCase(),
-    isi: toNum(get("isi"), 1),
-    hargaBeli: toNum(get("hargabeli") ?? get("harga_beli")),
+    isi,
+    hargaBeli,
     hargaJualToko: toNum(get("hargajualtoko") ?? get("harga_jual_toko")),
     hargaJualPartai: toNum(get("hargajualpartai") ?? get("harga_jual_partai")),
     hargaJualCabang: toNum(get("hargajualcabang") ?? get("harga_jual_cabang")),

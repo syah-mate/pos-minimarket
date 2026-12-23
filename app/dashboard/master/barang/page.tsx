@@ -45,7 +45,7 @@ const TABLE_COLS = [
   { key: 'kode',        label: 'KODE',         cls: 'min-w-36' },
   { key: 'kategori',    label: 'KATEGORI',     cls: 'min-w-28' },
   { key: 'subKategori', label: 'SUB KATEGORI', cls: 'min-w-28' },
-  { key: 'hargaBeli',      label: 'HRG BELI',         cls: 'min-w-24 text-right' },
+  { key: 'hargaBeli',      label: 'HRG BELI / SAT. JUAL', cls: 'min-w-24 text-right' },
   { key: 'hargaJualToko',   label: 'HRG JUAL TOKO',    cls: 'min-w-28 text-right' },
   { key: 'hargaJualPartai', label: 'HRG JUAL PARTAI',  cls: 'min-w-28 text-right' },
   { key: 'hargaJualCabang', label: 'HRG JUAL CABANG',  cls: 'min-w-28 text-right' },

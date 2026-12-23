@@ -317,7 +317,7 @@ export default function BarangModal({ initialData, onClose, onSave, saving }: Mo
                 <legend className="text-xs font-semibold text-gray-600 px-1">-Harga-</legend>
                 <div className="space-y-2">
                   <div>
-                    <label className={lbl}>Harga Beli</label>
+                    <label className={lbl}>Harga Beli (per satuan terkecil)</label>
                     <input type="number" min="0" className={inp} value={form.hargaBeli} onChange={(e) => set('hargaBeli', +e.target.value)} />
                   </div>
                   <div>
