@@ -15,6 +15,7 @@ const SEMUA = '__semua__';
 
 interface BarisPiutang {
   _id: string;
+  sumber: 'pelanggan' | 'cabang';
   kode: string;
   nama: string;
   alamat: string;
@@ -52,6 +53,9 @@ async function ambilPiutang(pelangganId?: string): Promise<BarisPiutang[]> {
   const { data } = (await res.json()) as { data: BarisPiutang[] };
   return data || [];
 }
+
+/** Nama untuk dropdown & PDF; cabang diberi tanda supaya tidak tertukar dengan pelanggan. */
+const namaTampil = (r: BarisPiutang) => (r.sumber === 'cabang' ? `[CAB] ${r.nama}` : r.nama);
 
 // ─── Geometri laporan (mm, A4 portrait) ───────────────────────────────────────
 
@@ -102,7 +106,7 @@ export default function LaporanPiutangPelangganPage() {
   const [pelangganId, setPelangganId] = useState(SEMUA);
   const [tglCetak, setTglCetak] = useState(todayStr());
 
-  // Dropdown pelanggan: hanya pelanggan yang masih punya piutang.
+  // Dropdown: hanya pelanggan & cabang yang masih punya piutang.
   const [opsiPelanggan, setOpsiPelanggan] = useState<BarisPiutang[]>([]);
   const [memuatOpsi, setMemuatOpsi] = useState(true);
 
@@ -209,7 +213,7 @@ export default function LaporanPiutangPelangganPage() {
           [
             String(i + 1),
             r.kode,
-            r.nama,
+            namaTampil(r),
             r.alamat,
             fmtNum(r.totPiutang),
             // Belum pernah membayar → dikosongkan, seperti laporan lama.
@@ -282,21 +286,21 @@ export default function LaporanPiutangPelangganPage() {
 
         <div className="space-y-3">
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Pelanggan</label>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Pelanggan / Cabang</label>
             <select
               value={pelangganId}
               onChange={(e) => setPelangganId(e.target.value)}
               disabled={memuatOpsi}
               className={inputCls}
             >
-              <option value={SEMUA}>Semua Pelanggan</option>
+              <option value={SEMUA}>Semua Pelanggan & Cabang</option>
               {opsiPelanggan.map((p) => (
                 <option key={p._id} value={p._id}>
-                  {p.kode} — {p.nama}
+                  {p.kode} — {namaTampil(p)}
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-[11px] text-gray-400">Hanya pelanggan yang masih punya piutang.</p>
+            <p className="mt-1 text-[11px] text-gray-400">Hanya pelanggan dan cabang yang masih punya piutang. Cabang bertanda [CAB].</p>
           </div>
 
           <div>
@@ -339,7 +343,7 @@ export default function LaporanPiutangPelangganPage() {
               <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m5.231 13.481L15 17.25m-4.5-15H5.625c-.621 0-1.125.504-1.125 1.125v16.5c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
             </svg>
             {empty && !loading ? (
-              <p className="text-sm text-gray-500">Tidak ada pelanggan yang memiliki piutang.</p>
+              <p className="text-sm text-gray-500">Tidak ada pelanggan atau cabang yang memiliki piutang.</p>
             ) : (
               <p className="text-sm">Atur filter di sebelah kiri, lalu klik <strong>Tampilkan</strong>.</p>
             )}

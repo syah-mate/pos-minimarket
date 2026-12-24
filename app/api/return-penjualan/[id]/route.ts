@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
 import ReturnPenjualan from '@/models/ReturnPenjualan';
 import Barang from '@/models/Barang';
-import Pelanggan from '@/models/Pelanggan';
 import { requireRole } from '@/lib/authz';
+import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
 import { stokQty } from '@/lib/satuan';
 
 export async function GET(
@@ -42,7 +42,7 @@ export async function PUT(
   }
   // Revert piutang lama
   if (old.pelangganId && old.totalPotongPiutang > 0) {
-    await Pelanggan.findByIdAndUpdate(old.pelangganId, { $inc: { saldoPiutang: old.totalPotongPiutang } });
+    await ubahSaldoPiutang(old.pelangganId, old.totalPotongPiutang);
   }
 
   const updated = await ReturnPenjualan.findByIdAndUpdate(id, body, { new: true, runValidators: true });
@@ -54,7 +54,7 @@ export async function PUT(
   }
   // Apply piutang baru
   if (pelangganId && totalPotongPiutang > 0) {
-    await Pelanggan.findByIdAndUpdate(pelangganId, { $inc: { saldoPiutang: -totalPotongPiutang } });
+    await ubahSaldoPiutang(pelangganId, -totalPotongPiutang);
   }
 
   return NextResponse.json(updated);
@@ -79,7 +79,7 @@ export async function DELETE(
   }
   // Revert piutang
   if (doc.pelangganId && doc.totalPotongPiutang > 0) {
-    await Pelanggan.findByIdAndUpdate(doc.pelangganId, { $inc: { saldoPiutang: doc.totalPotongPiutang } });
+    await ubahSaldoPiutang(doc.pelangganId, doc.totalPotongPiutang);
   }
 
   await ReturnPenjualan.findByIdAndDelete(id);

@@ -3,13 +3,13 @@ import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
-import Pelanggan from '@/models/Pelanggan';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 import { stokQty } from '@/lib/satuan';
 import { isReport, REPORT_MAX_LIMIT } from '@/lib/paging';
 import { escapeRegex } from '@/lib/searchTokens';
 import { hitungBayar } from '@/lib/pembayaran';
+import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
 
 /**
  * Field yang dicetak laporan penjualan (`?report=1`): union kebutuhan halaman
@@ -207,13 +207,9 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        // Update saldo piutang pelanggan jika Kredit
+        // Update saldo piutang pelanggan/cabang jika Kredit
         if (isKredit && pelangganId && grandTotal > 0) {
-          await Pelanggan.findByIdAndUpdate(
-            pelangganId,
-            { $inc: { saldoPiutang: grandTotal } },
-            { session }
-          );
+          await ubahSaldoPiutang(pelangganId, grandTotal, session);
         }
 
         return transaksi;

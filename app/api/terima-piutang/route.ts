@@ -3,9 +3,9 @@ import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import TerimaPiutang from '@/models/TerimaPiutang';
 import TransaksiJual from '@/models/TransaksiJual';
-import Pelanggan from '@/models/Pelanggan';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
+import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
 import { parsePaging, pagedJson } from '@/lib/paging';
 
 const MAX_RETRY_REFNO = 3;
@@ -86,13 +86,9 @@ export async function POST(req: NextRequest) {
           await jual.save({ session });
         }
 
-        // Decrease pelanggan saldoPiutang
+        // Decrease saldoPiutang pelanggan/cabang
         if (pelangganId && totalTerima > 0) {
-          await Pelanggan.findByIdAndUpdate(
-            pelangganId,
-            { $inc: { saldoPiutang: -totalTerima } },
-            { session }
-          );
+          await ubahSaldoPiutang(pelangganId, -totalTerima, session);
         }
 
         // Increase kas saldo (money comes in)

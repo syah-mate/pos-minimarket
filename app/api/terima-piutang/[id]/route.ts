@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
 import TerimaPiutang from '@/models/TerimaPiutang';
 import TransaksiJual from '@/models/TransaksiJual';
-import Pelanggan from '@/models/Pelanggan';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
+import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
 
 export async function GET(
   _req: NextRequest,
@@ -49,7 +49,7 @@ export async function PUT(
       await jual.save();
     }
     if (existing.pelangganId && existing.totalTerima > 0) {
-      await Pelanggan.findByIdAndUpdate(existing.pelangganId, { $inc: { saldoPiutang: existing.totalTerima } });
+      await ubahSaldoPiutang(existing.pelangganId, existing.totalTerima);
     }
     if (existing.kasId && existing.totalTerima > 0) {
       await Kas.findByIdAndUpdate(existing.kasId, { $inc: { saldo: -existing.totalTerima } });
@@ -69,7 +69,7 @@ export async function PUT(
       await jual.save();
     }
     if (pelangganId && totalTerima > 0) {
-      await Pelanggan.findByIdAndUpdate(pelangganId, { $inc: { saldoPiutang: -totalTerima } });
+      await ubahSaldoPiutang(pelangganId, -totalTerima);
     }
     if (kasId && totalTerima > 0) {
       await Kas.findByIdAndUpdate(kasId, { $inc: { saldo: totalTerima } });
@@ -112,7 +112,7 @@ export async function DELETE(
       await jual.save();
     }
     if (doc.pelangganId && doc.totalTerima > 0) {
-      await Pelanggan.findByIdAndUpdate(doc.pelangganId, { $inc: { saldoPiutang: doc.totalTerima } });
+      await ubahSaldoPiutang(doc.pelangganId, doc.totalTerima);
     }
     if (doc.kasId && doc.totalTerima > 0) {
       await Kas.findByIdAndUpdate(doc.kasId, { $inc: { saldo: -doc.totalTerima } });

@@ -1,15 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { fetchAllPages } from '@/lib/apiList';
-import { pickList } from '@/lib/apiList';
-import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
+import { fetchAllPages, pickList } from '@/lib/apiList';
+import { usePembeliSearch, cariPembeliByKode, type PembeliOption } from '@/app/hooks/usePembeliSearch';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
-interface PelangganOption {
-  _id: string; kode: string; nama: string; alamat: string; saldoPiutang: number;
-}
 interface KasOption { _id: string; kode: string; nama: string; saldo: number; }
 
 interface JualPiutangDoc {
@@ -72,52 +68,47 @@ function ensureEmptyLast(rows: ItemRow[]) {
 // ─── Pelanggan Picker ──────────────────────────────────────────────────────────
 
 function PelangganPicker({ onSelect, onClose }: {
-  onSelect: (p: PelangganOption) => void; onClose: () => void;
+  onSelect: (p: PembeliOption) => void; onClose: () => void;
 }) {
   const [q, setQ] = useState('');
-  const [list, setList] = useState<PelangganOption[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
-  // Cari di server: daftar pelanggan dipaginasi, jadi filter di client hanya
-  // melihat 100 baris pertama dan pelanggan lain tidak pernah ketemu.
-  const fetchList = (query: string) => {
-    fetch(`/api/pelanggan?q=${encodeURIComponent(query.trim())}&limit=100`)
-      .then(r => r.json()).then(j => setList(pickList<PelangganOption>(j)));
-  };
-  const debouncedFetch = useDebouncedCallback(fetchList, 250);
-  useEffect(() => {
-    inputRef.current?.focus();
-    fetchList('');
-  }, []);
-  const filtered = list;
+  const { list, loading, search, searchNow } = usePembeliSearch();
+
+  useEffect(() => { inputRef.current?.focus(); searchNow(''); }, [searchNow]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div className="bg-white rounded shadow-xl w-175 max-h-[70vh] flex flex-col">
         <div className="bg-red-700 text-white px-4 py-2 font-bold text-sm flex justify-between">
-          <span>PILIH PELANGGAN / MEMBER</span>
+          <span>PILIH PELANGGAN / CABANG / MEMBER</span>
           <button onClick={onClose} className="hover:text-red-300">✕</button>
         </div>
         <div className="p-2 border-b">
-          <input ref={inputRef} value={q} onChange={e => { setQ(e.target.value); debouncedFetch(e.target.value); }}
-            placeholder="Cari kode / nama..." className="border rounded px-2 py-1 text-xs w-full" />
+          <input ref={inputRef} value={q} onChange={e => { setQ(e.target.value); search(e.target.value); }}
+            placeholder="Cari kode / nama / alamat pelanggan atau cabang..." className="border rounded px-2 py-1 text-xs w-full" />
         </div>
         <div className="overflow-auto flex-1">
           <table className="w-full text-xs border-collapse">
             <thead className="bg-red-600 text-white sticky top-0">
-              <tr>{['KODE','NAMA','ALAMAT','SALDO PIUTANG'].map(h =>
+              <tr>{['JENIS','KODE','NAMA','ALAMAT','SALDO PIUTANG'].map(h =>
                 <th key={h} className="px-2 py-1 text-left border border-red-500">{h}</th>)}
               </tr>
             </thead>
             <tbody>
-              {filtered.map((p, i) => (
+              {loading && <tr><td colSpan={5} className="text-center py-4 text-gray-400">Memuat...</td></tr>}
+              {!loading && list.map((p, i) => (
                 <tr key={p._id} onClick={() => onSelect(p)}
                   className={`cursor-pointer hover:bg-red-100 ${i % 2 === 0 ? 'bg-white' : 'bg-red-50'}`}>
+                  <td className={`px-2 py-1 border border-gray-200 font-semibold ${p.sumber === 'cabang' ? 'text-blue-700' : 'text-gray-600'}`}>
+                    {p.sumber === 'cabang' ? 'CABANG' : 'PELANGGAN'}
+                  </td>
                   <td className="px-2 py-1 border border-gray-200">{p.kode}</td>
                   <td className="px-2 py-1 border border-gray-200">{p.nama}</td>
                   <td className="px-2 py-1 border border-gray-200">{p.alamat}</td>
                   <td className="px-2 py-1 border border-gray-200 text-right">{fmt(p.saldoPiutang)}</td>
                 </tr>
               ))}
-              {filtered.length === 0 && <tr><td colSpan={4} className="text-center py-4 text-gray-400 italic">Tidak ada data</td></tr>}
+              {!loading && list.length === 0 && <tr><td colSpan={5} className="text-center py-4 text-gray-400 italic">Tidak ada data</td></tr>}
             </tbody>
           </table>
         </div>
@@ -536,14 +527,13 @@ export default function TerimaPiutangPage() {
 
   async function searchPelangganByKode(kode: string) {
     if (!kode.trim()) { setShowPelangganPicker(true); return; }
-    const res = await fetch(`/api/pelanggan?q=${encodeURIComponent(kode.trim())}&limit=100`);
-    const data = pickList<PelangganOption>(await res.json());
-    const found = data.find(p => p.kode.toLowerCase() === kode.toLowerCase());
-    if (found) handleSelectPelanggan(found);
+    const cocok = await cariPembeliByKode(kode).catch(() => []);
+    // Kode pelanggan dan cabang bisa sama — kalau ganda, biarkan user memilih.
+    if (cocok.length === 1) handleSelectPelanggan(cocok[0]);
     else setShowPelangganPicker(true);
   }
 
-  function handleSelectPelanggan(p: PelangganOption) {
+  function handleSelectPelanggan(p: PembeliOption) {
     setPelangganId(p._id); setPelangganKode(p.kode); setPelangganKodeInput(p.kode);
     setPelangganNama(p.nama); setPelangganAlamat(p.alamat);
     setShowPelangganPicker(false);

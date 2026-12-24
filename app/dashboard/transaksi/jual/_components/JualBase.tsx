@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useCallback, Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import BarangModal, { BarangInput, EMPTY_FORM } from '@/components/BarangModal';
 import { pickList } from '@/lib/apiList';
-import { useDebouncedFetch } from '@/app/hooks/useDebouncedFetch';
+import { usePembeliSearch, type PembeliOption } from '@/app/hooks/usePembeliSearch';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
 import { useInfiniteScrollSentinel } from '@/app/hooks/useInfiniteScrollSentinel';
@@ -34,16 +34,6 @@ interface BarangOption {
   stok: number;
   lokasi: string;
   diskon: number;
-}
-
-interface PelangganOption {
-  _id: string;
-  kode: string;
-  nama: string;
-  alamat: string;
-  telp: string;
-  diskonPenjualan: number;
-  saldoPiutang: number;
 }
 
 interface KasOption {
@@ -101,10 +91,6 @@ interface JualDoc {
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
-// Referensi stabil — dipakai sebagai dependency useDebouncedFetch.
-const buildPelangganUrl = (q: string) => `/api/pelanggan?q=${encodeURIComponent(q)}&limit=100`;
-const pickPelanggan = (json: unknown) => pickList<PelangganOption>(json);
-
 // Picker barang dimuat per halaman (infinite scroll). `fields=picker` memangkas
 // ~10 field yang tidak dipakai, `count=0` membuang countDocuments yang memindai
 // seluruh koleksi di setiap ketikan.
@@ -145,13 +131,12 @@ function ensureEmptyLastRow(rows: ItemRow[]) {
 // ─── Pelanggan Picker ──────────────────────────────────────────────────────────
 
 function PelangganPicker({ onSelect, onClose }: {
-  onSelect: (p: PelangganOption) => void;
+  onSelect: (p: PembeliOption) => void;
   onClose: () => void;
 }) {
   const [q, setQ] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const { list, loading, search, searchNow } =
-    useDebouncedFetch<PelangganOption>(buildPelangganUrl, pickPelanggan);
+  const { list, loading, search, searchNow } = usePembeliSearch();
 
   useEffect(() => { inputRef.current?.focus(); searchNow(''); }, [searchNow]);
 
@@ -159,36 +144,39 @@ function PelangganPicker({ onSelect, onClose }: {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div className="bg-white rounded shadow-xl w-175 max-h-[80vh] flex flex-col">
         <div className="bg-green-700 text-white px-4 py-2 font-bold text-sm flex justify-between">
-          <span>PILIH PELANGGAN</span>
+          <span>PILIH PELANGGAN / CABANG</span>
           <button onClick={onClose} aria-label="Tutup" className="hover:text-red-300">✕</button>
         </div>
         <div className="p-3 border-b">
           <input ref={inputRef} value={q}
             onChange={e => { setQ(e.target.value); search(e.target.value); }}
-            placeholder="Cari nama / kode / alamat..."
+            placeholder="Cari nama / kode / alamat pelanggan atau cabang..."
             className="border rounded px-2 py-1 text-sm w-full" />
         </div>
         <div className="overflow-auto flex-1">
           <table className="w-full text-xs border-collapse">
             <thead className="bg-green-600 text-white sticky top-0">
-              <tr>{['KODE','NAMA','ALAMAT','TELP','DISKON%','PIUTANG'].map(h =>
+              <tr>{['JENIS','KODE','NAMA','ALAMAT','TELP','DISKON%','PIUTANG'].map(h =>
                 <th key={h} className="px-2 py-1 text-left border border-green-500">{h}</th>)}
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={6} className="text-center py-6 text-gray-400">Memuat...</td></tr>}
+              {loading && <tr><td colSpan={7} className="text-center py-6 text-gray-400">Memuat...</td></tr>}
               {!loading && list.map((p, i) => (
                 <tr key={p._id} onClick={() => onSelect(p)}
                   className={`cursor-pointer hover:bg-green-100 ${i % 2 === 0 ? 'bg-white' : 'bg-green-50'}`}>
+                  <td className={`px-2 py-1 border border-gray-200 font-semibold ${p.sumber === 'cabang' ? 'text-blue-700' : 'text-gray-600'}`}>
+                    {p.sumber === 'cabang' ? 'CABANG' : 'PELANGGAN'}
+                  </td>
                   <td className="px-2 py-1 border border-gray-200">{p.kode}</td>
                   <td className="px-2 py-1 border border-gray-200">{p.nama}</td>
                   <td className="px-2 py-1 border border-gray-200">{p.alamat}</td>
                   <td className="px-2 py-1 border border-gray-200">{p.telp}</td>
-                  <td className="px-2 py-1 border border-gray-200 text-right">{p.diskonPenjualan}</td>
+                  <td className="px-2 py-1 border border-gray-200 text-right">{p.diskonPenjualan ?? '-'}</td>
                   <td className="px-2 py-1 border border-gray-200 text-right">{fmt(p.saldoPiutang)}</td>
                 </tr>
               ))}
-              {!loading && list.length === 0 && <tr><td colSpan={6} className="text-center py-6 text-gray-400 italic">Tidak ada data</td></tr>}
+              {!loading && list.length === 0 && <tr><td colSpan={7} className="text-center py-6 text-gray-400 italic">Tidak ada data</td></tr>}
             </tbody>
           </table>
         </div>
@@ -961,7 +949,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
 
   // ── Picker callbacks ───────────────────────────────────────────────────────
 
-  function handleSelectPelanggan(p: PelangganOption) {
+  function handleSelectPelanggan(p: PembeliOption) {
     setPelangganId(p._id); setPelangganKode(p.kode);
     setPelangganNama(p.nama); setPelangganAlamat(p.alamat);
     setShowPelangganPicker(false);

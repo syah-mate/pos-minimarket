@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
 import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
-import Pelanggan from '@/models/Pelanggan';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 import { stokQty } from '@/lib/satuan';
 import { hitungBayar } from '@/lib/pembayaran';
+import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
 
 export async function GET(
   _: NextRequest,
@@ -49,7 +49,7 @@ export async function PUT(
   }
   // Revert piutang lama
   if (old.pembayaran !== 'Cash' && old.pelangganId && old.grandTotal > 0) {
-    await Pelanggan.findByIdAndUpdate(old.pelangganId, { $inc: { saldoPiutang: -old.grandTotal } });
+    await ubahSaldoPiutang(old.pelangganId, -old.grandTotal);
   }
 
   // Revert kas lama (hanya nominal yang memang pernah dibukukan ke kas)
@@ -75,7 +75,7 @@ export async function PUT(
   }
   // Apply piutang baru
   if (pembayaran !== 'Cash' && pelangganId && grandTotal > 0) {
-    await Pelanggan.findByIdAndUpdate(pelangganId, { $inc: { saldoPiutang: grandTotal } });
+    await ubahSaldoPiutang(pelangganId, grandTotal);
   }
 
   return NextResponse.json(updated);
@@ -100,7 +100,7 @@ export async function DELETE(
   }
   // Revert piutang
   if (doc.pembayaran !== 'Cash' && doc.pelangganId && doc.grandTotal > 0) {
-    await Pelanggan.findByIdAndUpdate(doc.pelangganId, { $inc: { saldoPiutang: -doc.grandTotal } });
+    await ubahSaldoPiutang(doc.pelangganId, -doc.grandTotal);
   }
   // Revert kas
   if (doc.kasId && doc.kasMutasi > 0) {

@@ -3,8 +3,8 @@ import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import ReturnPenjualan from '@/models/ReturnPenjualan';
 import Barang from '@/models/Barang';
-import Pelanggan from '@/models/Pelanggan';
 import { requireRole } from '@/lib/authz';
+import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
 import { stokQty } from '@/lib/satuan';
 import { parsePaging, pagedJson } from '@/lib/paging';
 
@@ -85,13 +85,9 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        // Potong piutang pelanggan jika ada item potong_piutang
+        // Potong piutang pelanggan/cabang jika ada item potong_piutang
         if (pelangganId && totalPotongPiutang > 0) {
-          await Pelanggan.findByIdAndUpdate(
-            pelangganId,
-            { $inc: { saldoPiutang: -totalPotongPiutang } },
-            { session }
-          );
+          await ubahSaldoPiutang(pelangganId, -totalPotongPiutang, session);
         }
 
         return doc;
