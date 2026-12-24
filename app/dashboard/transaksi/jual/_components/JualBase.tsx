@@ -1213,9 +1213,9 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   // ─── Render ────────────────────────────────────────────────────────────────
 
   const jenisLabel = jenis === 'toko' ? 'TOKO' : jenis === 'partai' ? 'PARTAI' : 'CABANG';
-  // Kolom kode/nama/alamat pelanggan & jatuh tempo disembunyikan dari daftar
+  // Kolom kode/alamat pelanggan & jatuh tempo disembunyikan dari daftar
   // (datanya tetap tersimpan dan tetap bisa dicari lewat kolom Cari).
-  const listCols = ['NO. FAKTUR','TANGGAL','OPERATOR','JUMLAH','PEMBAYARAN','KETERANGAN'];
+  const listCols = ['NO. FAKTUR','TANGGAL','NAMA PELANGGAN','OPERATOR','JUMLAH','PEMBAYARAN','KETERANGAN'];
 
   return (
     <>
@@ -1253,6 +1253,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                     <td className="px-2 py-1 border-r border-gray-200 whitespace-nowrap">
                       {t.tanggal ? new Date(t.tanggal).toLocaleDateString('id-ID') : ''}
                     </td>
+                    <td className="px-2 py-1 border-r border-gray-200">{t.pelangganNama}</td>
                     <td className="px-2 py-1 border-r border-gray-200">{t.operator}</td>
                     <td className="px-2 py-1 border-r border-gray-200 text-right">{fmt(t.grandTotal)}</td>
                     <td className="px-2 py-1 border-r border-gray-200 whitespace-nowrap">
