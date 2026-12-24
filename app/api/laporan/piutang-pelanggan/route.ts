@@ -15,7 +15,9 @@ import { requireRole } from "@/lib/authz";
  * - TOT. BAYAR   = jumlah `TerimaPiutang.totalTerima` pelanggan/cabang tersebut.
  * - TOT. PIUTANG = SISA + BAYAR, supaya PIUTANG - BAYAR = SISA selalu cocok.
  *
- * Query: pelangganId (id pelanggan atau cabang) — kosong = semua.
+ * Query:
+ * - pelangganId (id pelanggan atau cabang) — kosong = semua.
+ * - semua=1 — sertakan juga yang tidak punya piutang (untuk pilihan filter).
  */
 
 export interface BarisPiutang {
@@ -40,8 +42,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ message: "pelangganId tidak valid" }, { status: 400 });
     }
 
+    const semua = request.nextUrl.searchParams.get("semua") === "1";
     const filter = {
-      saldoPiutang: { $gt: 0 },
+      ...(semua ? {} : { saldoPiutang: { $gt: 0 } }),
       ...(pelangganId ? { _id: pelangganId } : {}),
     };
     const [pelanggan, cabang] = await Promise.all([
