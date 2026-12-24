@@ -50,7 +50,7 @@ interface PagedQueryOptions {
 
 /**
  * Jalankan query terpaginasi dan bungkus jadi response standar
- * `{ data, total, page, totalPages }`.
+ * `{ data, total, page, totalPages, hasMore }`.
  *
  * `total` hanya dihitung di halaman 1 (countDocuments mahal pada koleksi besar);
  * di halaman berikutnya `total` dan `totalPages` bernilai -1.
@@ -71,5 +71,6 @@ export async function pagedJson<T>(
     total,
     page: paging.page,
     totalPages: total >= 0 ? Math.ceil(total / paging.limit) : -1,
+    hasMore: data.length === paging.limit,
   });
 }

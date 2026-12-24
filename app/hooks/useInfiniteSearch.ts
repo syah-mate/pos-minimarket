@@ -3,159 +3,210 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * Varian `useDebouncedFetch` untuk daftar panjang: hasil dimuat per halaman dan
- * di-*append* saat pengguna men-scroll, bukan sekali tembak 100 baris.
+ * Data untuk daftar panjang yang dicari di server dan dimuat per halaman.
+ * Pasangkan dengan `<InfiniteScroll>`; contoh lengkap ada di komponen itu.
  *
- * Pencarian tetap dikirim ke server, jadi cakupannya seluruh koleksi — bukan
- * memfilter halaman yang kebetulan sudah ter-load.
- *
- * `useDebouncedFetch` sengaja tidak diubah karena dipakai belasan picker lain
- * yang memang cukup dengan satu halaman.
- *
- * `search()`    — ketikan manual (debounce).
- * `searchNow()` — barcode scanner (Enter) dan load awal, tanpa delay.
- * `loadMore()`  — dipanggil sentinel IntersectionObserver di dasar daftar.
- *
- * `generation` naik setiap pencarian BARU (bukan saat append). Picker memakainya
- * untuk mereset baris terpilih; kalau memakai `list` sebagai dependency, setiap
- * halaman tambahan akan melempar highlight balik ke baris pertama.
+ * Halaman pertama dimuat otomatis dengan `initialQuery`, dan dimuat ulang kalau
+ * `buildUrl` berubah. Karena itu `buildUrl` harus stabil: definisikan di luar
+ * komponen, atau bungkus dengan `useCallback`.
  */
 
-export interface PagedListResponse<T> {
-  data?: T[];
-  hasMore?: boolean;
+const SEARCH_DELAY_MS = 250;
+const RETRY_DELAY_MS = 2000;
+
+interface PageResponse<T> {
+  data: T[];
+  hasMore: boolean;
+  /** Khusus /api/barang: halaman berikutnya harus memakai pencarian menyeluruh. */
   deep?: boolean;
 }
 
-export function useInfiniteSearch<T>(
-  buildUrl: (q: string, page: number, deep: boolean) => string,
-  delay = 250
+// Data baru dari user lain menggeser isi halaman, sehingga baris yang sudah
+// tampil bisa terkirim lagi di halaman berikutnya.
+function appendUnique<T extends { _id: string }>(list: T[], rows: T[]): T[] {
+  const existingIds = new Set(list.map((row) => row._id));
+  return [...list, ...rows.filter((row) => !existingIds.has(row._id))];
+}
+
+export function useInfiniteSearch<T extends { _id: string }>(
+  buildUrl: (query: string, page: number, deep: boolean) => string,
+  initialQuery = ''
 ) {
   const [list, setList] = useState<T[]>([]);
-  const [loading, setLoading] = useState(false);
+  // Mulai dari true supaya pesan "tidak ada data" tidak berkedip sebelum load awal.
+  const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [generation, setGeneration] = useState(0);
 
-  const abortRef = useRef<AbortController | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingRef = useRef(false);
-  // Query & halaman yang sedang aktif — dipakai loadMore() supaya tidak perlu
-  // menunggu render berikutnya.
   const queryRef = useRef('');
   const pageRef = useRef(1);
   const deepRef = useRef(false);
-  const hasMoreRef = useRef(false);
-  const loadingRef = useRef(false);
-  const loadingMoreRef = useRef(false);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Request yang sedang berjalan; null berarti tidak ada.
+  const activeRequestRef = useRef<AbortController | null>(null);
+  // Disimpan di sini supaya tidak hilang saat <InfiniteScroll> di-unmount.
+  const scrollTopRef = useRef(0);
+
+  /** Batalkan request sebelumnya, supaya respons lama tidak menimpa yang baru. */
+  const startRequest = useCallback(() => {
+    activeRequestRef.current?.abort();
+    const request = new AbortController();
+    activeRequestRef.current = request;
+    return request;
+  }, []);
+
+  const finishRequest = useCallback((request: AbortController) => {
+    // Status loading sekarang milik request penggantinya.
+    if (activeRequestRef.current !== request) return;
+
+    activeRequestRef.current = null;
+    setLoading(false);
+    setLoadingMore(false);
+  }, []);
 
   const fetchPage = useCallback(
-    async (q: string, page: number) => {
-      abortRef.current?.abort();
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
+    async (page: number, signal: AbortSignal) => {
+      const res = await fetch(buildUrl(queryRef.current, page, deepRef.current), { signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-      const append = page > 1;
-      if (append) {
-        loadingMoreRef.current = true;
-        setLoadingMore(true);
-      } else {
-        queryRef.current = q;
-        deepRef.current = false;
-        hasMoreRef.current = false;
-        loadingRef.current = true;
-        setLoading(true);
-      }
-
-      try {
-        const res = await fetch(buildUrl(q, page, deepRef.current), { signal: ctrl.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as PagedListResponse<T> | T[];
-        const rows = Array.isArray(json) ? json : json.data ?? [];
-        const more = Array.isArray(json) ? false : Boolean(json.hasMore);
-        if (!Array.isArray(json) && json.deep) deepRef.current = true;
-
-        pageRef.current = page;
-        hasMoreRef.current = more;
-        setHasMore(more);
-        setList((prev) => (append ? [...prev, ...rows] : rows));
-        if (!append) setGeneration((g) => g + 1);
-      } catch (e) {
-        if ((e as Error).name !== 'AbortError') {
-          console.error(e);
-          if (!append) {
-            setList([]);
-            setHasMore(false);
-            hasMoreRef.current = false;
-            setGeneration((g) => g + 1);
-          }
-        }
-      } finally {
-        // Request yang dibatalkan tidak boleh mematikan indikator loading milik
-        // request penggantinya.
-        if (!ctrl.signal.aborted) {
-          if (append) setLoadingMore(false);
-          else setLoading(false);
-        }
-        if (append) loadingMoreRef.current = false;
-        else loadingRef.current = false;
-      }
+      const response: PageResponse<T> = await res.json();
+      if (response.deep) deepRef.current = true;
+      return response;
     },
     [buildUrl]
   );
 
-  /** Langsung tanpa debounce — untuk barcode scanner & load awal. */
+  const cancelScheduledSearch = useCallback(() => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = null;
+  }, []);
+
+  /** Cari sekarang juga: scan barcode, atau kembali ke awal setelah tambah data. */
   const searchNow = useCallback(
-    (q: string) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      pendingRef.current = false;
-      return fetchPage(q, 1);
+    async (query: string) => {
+      cancelScheduledSearch();
+      const request = startRequest();
+      queryRef.current = query;
+      pageRef.current = 1;
+      deepRef.current = false;
+      setLoading(true);
+
+      let firstPage: PageResponse<T> = { data: [], hasMore: false };
+      try {
+        firstPage = await fetchPage(1, request.signal);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        console.error(error);
+      }
+
+      scrollTopRef.current = 0;
+      setList(firstPage.data);
+      setHasMore(firstPage.hasMore);
+      setGeneration((current) => current + 1);
+      finishRequest(request);
     },
-    [fetchPage]
+    [cancelScheduledSearch, startRequest, fetchPage, finishRequest]
   );
 
-  /** Debounced — untuk input ketikan manual. */
+  /** Cari setelah user berhenti mengetik. Untuk `onChange` input. */
   const search = useCallback(
-    (q: string) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      pendingRef.current = true;
-      timerRef.current = setTimeout(() => {
-        pendingRef.current = false;
-        fetchPage(q, 1);
-      }, delay);
+    (query: string) => {
+      cancelScheduledSearch();
+      searchTimerRef.current = setTimeout(() => searchNow(query), SEARCH_DELAY_MS);
     },
-    [fetchPage, delay]
+    [cancelScheduledSearch, searchNow]
   );
 
   /**
-   * Jalankan query yang masih tertunda, kalau ada. Mengembalikan `true` kalau
-   * ada yang dijalankan — dipakai supaya Enter tidak memilih baris hasil ketikan
-   * sebelumnya yang sudah basi.
+   * Jalankan pencarian yang masih menunggu user berhenti mengetik. Mengembalikan
+   * `true` kalau ada, supaya Enter tidak memilih baris dari hasil yang sudah basi.
    */
   const flushPending = useCallback(
-    (q: string): boolean => {
-      if (!pendingRef.current) return false;
-      searchNow(q);
+    (query: string) => {
+      if (!searchTimerRef.current) return false;
+      searchNow(query);
       return true;
     },
     [searchNow]
   );
 
-  /** Halaman berikutnya dari query yang sedang aktif. */
-  const loadMore = useCallback(() => {
-    // Jangan menumpuk request, dan jangan menyerobot pencarian yang sedang jalan
-    // (halaman 2 dari query lama akan di-abort dan membuang hasilnya).
-    if (!hasMoreRef.current || loadingRef.current || loadingMoreRef.current || pendingRef.current) return;
-    fetchPage(queryRef.current, pageRef.current + 1);
-  }, [fetchPage]);
+  /** Muat halaman berikutnya. Dipanggil otomatis oleh `<InfiniteScroll>`. */
+  const loadMore = useCallback(async () => {
+    const isBusy = activeRequestRef.current !== null || searchTimerRef.current !== null;
+    if (!hasMore || isBusy) return;
+
+    const request = startRequest();
+    const nextPage = pageRef.current + 1;
+    setLoadingMore(true);
+
+    try {
+      const { data, hasMore: hasNextPage } = await fetchPage(nextPage, request.signal);
+      pageRef.current = nextPage;
+      setList((current) => appendUnique(current, data));
+      setHasMore(hasNextPage);
+    } catch (error) {
+      if (request.signal.aborted) return;
+      console.error(error);
+      // <InfiniteScroll> langsung mencoba lagi begitu request selesai. Beri jeda
+      // supaya server tidak dibanjiri request saat koneksi putus.
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    }
+    finishRequest(request);
+  }, [hasMore, startRequest, fetchPage, finishRequest]);
+
+  /**
+   * Muat ulang semua halaman yang sudah tampil tanpa memindahkan posisi scroll.
+   * Untuk setelah edit/hapus.
+   */
+  const refresh = useCallback(async () => {
+    const request = startRequest();
+    setLoading(true);
+
+    try {
+      const pageNumbers = Array.from({ length: pageRef.current }, (_, index) => index + 1);
+      const pages = await Promise.all(pageNumbers.map((page) => fetchPage(page, request.signal)));
+
+      let refreshedList: T[] = [];
+      for (const page of pages) {
+        refreshedList = appendUnique(refreshedList, page.data);
+      }
+      setList(refreshedList);
+      setHasMore(pages[pages.length - 1].hasMore);
+    } catch (error) {
+      if (request.signal.aborted) return;
+      console.error(error);
+    }
+    finishRequest(request);
+  }, [startRequest, fetchPage, finishRequest]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load awal memang mengaktifkan status loading
+    searchNow(initialQuery);
+  }, [searchNow, initialQuery]);
 
   useEffect(
     () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      abortRef.current?.abort();
+      cancelScheduledSearch();
+      activeRequestRef.current?.abort();
     },
-    []
+    [cancelScheduledSearch]
   );
 
-  return { list, loading, loadingMore, hasMore, generation, search, searchNow, flushPending, loadMore };
+  return {
+    list,
+    /** Pencarian baru atau refresh sedang berjalan. */
+    loading,
+    /** Halaman berikutnya sedang dimuat. */
+    loadingMore,
+    hasMore,
+    /** Naik setiap pencarian baru, tidak saat halaman ditambahkan. Untuk mereset baris terpilih. */
+    generation,
+    search,
+    searchNow,
+    flushPending,
+    loadMore,
+    refresh,
+    scrollTopRef,
+  };
 }

@@ -6,7 +6,7 @@ import Barang from '@/models/Barang';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
 import { stokQty } from '@/lib/satuan';
-import { isReport, REPORT_MAX_LIMIT } from '@/lib/paging';
+import { parsePaging, pagedJson, isReport, DEFAULT_LIMIT, MAX_LIMIT, REPORT_MAX_LIMIT } from '@/lib/paging';
 import { escapeRegex } from '@/lib/searchTokens';
 import { hitungBayar } from '@/lib/pembayaran';
 import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
@@ -85,14 +85,13 @@ export async function GET(req: NextRequest) {
   }
 
   const report = isReport(searchParams);
-  const maxLimit = report ? REPORT_MAX_LIMIT : 100;
-  const page = Math.max(1, parseInt(searchParams.get('page') ?? '1', 10) || 1);
-  const limit = Math.min(maxLimit, Math.max(1, parseInt(searchParams.get('limit') ?? '50', 10) || 50));
 
   // Rentang tanggal eksplisit menang. Kalau tidak ada dan user tidak sedang mencari
   // apa pun, batasi 30 hari terakhir supaya halaman kasir tidak menunggu seluruh
   // riwayat. Pencarian (q), filter pelanggan, dan daftar piutang tetap melihat
   // seluruh riwayat — piutang lama tidak boleh hilang dari layar.
+  // `allDates=1` dipakai daftar infinite scroll yang memuat riwayat bertahap.
+  const allDates = searchParams.get('allDates') === '1';
   const tglDari = searchParams.get('tglDari');
   const tglSampai = searchParams.get('tglSampai');
   if (tglDari || tglSampai) {
@@ -100,7 +99,7 @@ export async function GET(req: NextRequest) {
     if (tglDari) range.$gte = new Date(tglDari);
     if (tglSampai) range.$lte = new Date(tglSampai);
     filter.tanggal = range;
-  } else if (!q && !pelangganId && !piutangOnly) {
+  } else if (!q && !pelangganId && !piutangOnly && !allDates) {
     filter.tanggal = { $gte: new Date(Date.now() - 30 * 864e5) };
   }
 
@@ -111,22 +110,12 @@ export async function GET(req: NextRequest) {
     ? `${REPORT_FIELDS}${includeItems ? ` ${REPORT_ITEM_FIELDS}` : ''}`
     : includeItems ? '' : '-items';
 
-  const [data, total] = await Promise.all([
-    TransaksiJual.find(filter)
-      .select(select)
-      .sort({ tanggal: -1, createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean(),
-    page === 1 ? TransaksiJual.countDocuments(filter) : Promise.resolve(-1),
-  ]);
-
-  return NextResponse.json({
-    data,
-    total,
-    page,
-    totalPages: total >= 0 ? Math.ceil(total / limit) : -1,
-  });
+  return pagedJson(
+    TransaksiJual,
+    filter,
+    parsePaging(searchParams, DEFAULT_LIMIT, report ? REPORT_MAX_LIMIT : MAX_LIMIT),
+    { sort: { tanggal: -1, createdAt: -1 }, select }
+  );
 }
 
 export async function POST(req: NextRequest) {

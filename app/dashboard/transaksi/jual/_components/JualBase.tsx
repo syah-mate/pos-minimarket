@@ -3,11 +3,9 @@
 import { useEffect, useRef, useState, useCallback, Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import BarangModal, { BarangInput, EMPTY_FORM } from '@/components/BarangModal';
-import { pickList } from '@/lib/apiList';
 import { usePembeliSearch, type PembeliOption } from '@/app/hooks/usePembeliSearch';
-import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
-import { useInfiniteScrollSentinel } from '@/app/hooks/useInfiniteScrollSentinel';
+import InfiniteScroll from '@/components/InfiniteScroll';
 import ReceiptPdfViewer from '@/components/ReceiptPdfViewer';
 import PembayaranModal from '@/components/PembayaranModal';
 import SatuanPicker from '@/components/SatuanPicker';
@@ -310,18 +308,15 @@ function BarangPicker({ jenis, initialQ = '', onSelect, onClose, onAddBarang, re
   // Scroll akibat navigasi keyboard tidak boleh memindahkan baris terpilih lewat
   // onMouseEnter baris yang kebetulan lewat di bawah kursor.
   const keyboardNavRef = useRef(false);
-  const { list, loading, loadingMore, hasMore, generation, search, searchNow, flushPending, loadMore } =
-    useInfiniteSearch<BarangOption>(buildBarangUrl);
-  const { rootRef: listContainerRef, sentinelRef } =
-    useInfiniteScrollSentinel<HTMLDivElement, HTMLTableRowElement>(loadMore, hasMore);
+  const barang = useInfiniteSearch<BarangOption>(buildBarangUrl, initialQ);
+  const { list, loading, generation, search, searchNow, flushPending, loadMore } = barang;
 
   // Buka dengan teks yang sudah diketik di kolom nama barang kasir, supaya
   // tidak perlu mengetik ulang. Kursor di akhir teks untuk lanjut mempersempit.
   useEffect(() => {
     const el = inputRef.current;
     if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-    searchNow(initialQ);
-  }, [searchNow, initialQ]);
+  }, []);
 
   // Refetch when refreshKey changes
   useEffect(() => {
@@ -394,12 +389,11 @@ function BarangPicker({ jenis, initialQ = '', onSelect, onClose, onAddBarang, re
             + Tambah Barang Baru
           </button>
         </div>
-        <div
-          ref={listContainerRef}
-          onMouseMove={() => { keyboardNavRef.current = false; }}
-          className="overflow-auto flex-1"
-        >
-          <table className="w-full text-xs border-collapse">
+        <InfiniteScroll source={barang} preloadMargin="120px" className="flex-1">
+          <table
+            onMouseMove={() => { keyboardNavRef.current = false; }}
+            className="w-full text-xs border-collapse"
+          >
             <thead className="bg-green-600 text-white sticky top-0">
               <tr>{['KODE','NAMA BARANG','SATUAN','STOK','LOKASI',
                 jenis === 'toko' ? 'HRG JUAL TOKO' : jenis === 'partai' ? 'HRG JUAL PARTAI' : 'HRG JUAL CABANG',
@@ -432,17 +426,9 @@ function BarangPicker({ jenis, initialQ = '', onSelect, onClose, onAddBarang, re
                 );
               })}
               {!loading && list.length === 0 && <tr><td colSpan={7} className="text-center py-6 text-gray-400 italic">Tidak ada data</td></tr>}
-              {/* Sentinel infinite scroll — memicu pemuatan halaman berikutnya. */}
-              {!loading && hasMore && (
-                <tr ref={sentinelRef}>
-                  <td colSpan={7} className="text-center py-3 text-gray-400">
-                    {loadingMore ? 'Memuat...' : ''}
-                  </td>
-                </tr>
-              )}
             </tbody>
           </table>
-        </div>
+        </InfiniteScroll>
       </div>
     </div>
   );
@@ -645,8 +631,6 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const router = useRouter();
 
   // List
-  const [list, setList] = useState<JualDoc[]>([]);
-  const [loadingList, setLoadingList] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchQ, setSearchQ] = useState('');
 
@@ -775,16 +759,12 @@ function JualBaseContent({ jenis }: JualBaseProps) {
 
   // ── Fetch list ─────────────────────────────────────────────────────────────
 
-  const fetchList = useCallback(async (q = '') => {
-    setLoadingList(true);
-    const res = await fetch(`/api/transaksi-jual?jenis=${jenis}&q=${encodeURIComponent(q)}`);
-    setList(pickList<JualDoc>(await res.json()));
-    setLoadingList(false);
-  }, [jenis]);
-  // Debounce: mengetik 7 karakter menghasilkan 1 request, bukan 7.
-  const debouncedFetchList = useDebouncedCallback(fetchList);
-
-  useEffect(() => { fetchList(); }, [fetchList]);
+  const buildTransaksiUrl = useCallback(
+    (q: string, page: number) =>
+      `/api/transaksi-jual?jenis=${jenis}&q=${encodeURIComponent(q)}&page=${page}&limit=100&allDates=1`,
+    [jenis]
+  );
+  const transaksi = useInfiniteSearch<JualDoc>(buildTransaksiUrl);
 
   // ── Totals ─────────────────────────────────────────────────────────────────
 
@@ -1047,7 +1027,14 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       // Tampilkan kuitansi sebagai PDF 80mm; cetak lewat PDF viewer.
       if (cetak) setReceipt({ data: receiptFromDoc(data) });
 
-      setShowForm(false); setEditId(null); fetchList();
+      setShowForm(false);
+      setEditId(null);
+      if (isEdit) {
+        transaksi.refresh();
+      } else {
+        setSearchQ('');
+        transaksi.searchNow('');
+      }
     } catch (e) {
       setBayarError((e as Error).message || 'Gagal menyimpan.');
     } finally {
@@ -1081,7 +1068,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     if (!selectedId) return;
     if (!confirm('Hapus transaksi ini? Stok barang akan dikembalikan.')) return;
     await fetch(`/api/transaksi-jual/${selectedId}`, { method: 'DELETE' });
-    setSelectedId(null); fetchList();
+    setSelectedId(null);
+    transaksi.refresh();
   }
 
   // ── Keyboard navigation ──────────────────────────────────────────────────
@@ -1215,7 +1203,15 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const jenisLabel = jenis === 'toko' ? 'TOKO' : jenis === 'partai' ? 'PARTAI' : 'CABANG';
   // Kolom kode/alamat pelanggan & jatuh tempo disembunyikan dari daftar
   // (datanya tetap tersimpan dan tetap bisa dicari lewat kolom Cari).
-  const listCols = ['NO. FAKTUR','TANGGAL','NAMA PELANGGAN','OPERATOR','JUMLAH','PEMBAYARAN','KETERANGAN'];
+  const listCols = [
+    { label: 'NO. FAKTUR', width: '13%' },
+    { label: 'TANGGAL', width: '9%' },
+    { label: 'NAMA PELANGGAN', width: '21%' },
+    { label: 'OPERATOR', width: '12%' },
+    { label: 'JUMLAH', width: '10%' },
+    { label: 'PEMBAYARAN', width: '10%' },
+    { label: 'KETERANGAN', width: '17%' },
+  ];
 
   return (
     <>
@@ -1226,25 +1222,26 @@ function JualBaseContent({ jenis }: JualBaseProps) {
           <div className="bg-green-50 border border-green-200 px-3 py-1.5 flex items-center gap-2 shrink-0">
             <span className="text-xs text-gray-600">Cari:</span>
             <input value={searchQ}
-              onChange={e => { setSearchQ(e.target.value); debouncedFetchList(e.target.value); }}
+              onChange={e => { setSearchQ(e.target.value); transaksi.search(e.target.value); }}
               placeholder="No faktur / pelanggan / keterangan..."
               className="border rounded px-2 py-0.5 text-xs flex-1 max-w-xs" />
           </div>
 
           {/* Table */}
-          <div className="flex-1 overflow-auto border border-gray-300">
-            <table className="w-full border-collapse text-xs min-w-max">
+          <InfiniteScroll source={transaksi} className="flex-1 border border-gray-300">
+            {/* Lebar kolom tetap supaya tabel tidak bergeser saat baris baru dimuat. */}
+            <table className="w-full table-fixed border-collapse text-xs min-w-[1100px] wrap-break-word">
               <thead className="sticky top-0">
                 <tr className="bg-green-600 text-white">
                   {listCols.map(c => (
-                    <th key={c} className="px-2 py-1.5 text-left border border-green-500 whitespace-nowrap font-semibold">{c}</th>
+                    <th key={c.label} style={{ width: c.width }} className="px-2 py-1.5 text-left border border-green-500 font-semibold">{c.label}</th>
                   ))}
                   <th className="px-2 py-1.5 text-center border border-green-500 whitespace-nowrap font-semibold">STRUK</th>
                 </tr>
               </thead>
               <tbody>
-                {loadingList && <tr><td colSpan={listCols.length + 1} className="text-center py-10 text-gray-400">Memuat...</td></tr>}
-                {!loadingList && list.map((t, i) => (
+                {transaksi.loading && transaksi.list.length === 0 && <tr><td colSpan={listCols.length + 1} className="text-center py-10 text-gray-400">Memuat...</td></tr>}
+                {transaksi.list.map((t, i) => (
                   <tr key={t._id}
                     onClick={() => setSelectedId(t._id === selectedId ? null : t._id)}
                     onDoubleClick={() => openEditForm(t._id)}
@@ -1272,12 +1269,12 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                     </td>
                   </tr>
                 ))}
-                {!loadingList && list.length === 0 && (
+                {!transaksi.loading && transaksi.list.length === 0 && (
                   <tr><td colSpan={listCols.length + 1} className="text-center py-16 text-gray-400 italic">&lt;No data to display&gt;</td></tr>
                 )}
               </tbody>
             </table>
-          </div>
+          </InfiniteScroll>
 
           {/* Bottom buttons */}
           <div className="bg-green-100 border-t border-green-300 px-3 py-1.5 flex items-center shrink-0">

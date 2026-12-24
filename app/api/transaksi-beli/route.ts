@@ -86,7 +86,9 @@ export async function GET(req: NextRequest) {
   }
   // Default 30 hari terakhir kalau user tidak sedang memfilter apa pun, supaya
   // halaman pembelian tidak menunggu seluruh riwayat selesai dimuat.
-  if (!tglDari && !tglSampai && !q && !barangId && !supplierId && !hutangOnly && !tipe) {
+  // `allDates=1` dipakai daftar infinite scroll yang memuat riwayat bertahap.
+  const allDates = searchParams.get('allDates') === '1';
+  if (!allDates && !tglDari && !tglSampai && !q && !barangId && !supplierId && !hutangOnly && !tipe) {
     filter.tanggal = { $gte: new Date(Date.now() - 30 * 864e5) };
   }
 
