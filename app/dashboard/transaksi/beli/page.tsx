@@ -8,7 +8,7 @@ import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
 import InfiniteScroll from '@/components/InfiniteScroll';
 import SatuanPicker from '@/components/SatuanPicker';
 import { getSatuanList, type SatuanItem } from '@/lib/satuan';
-import ReceiptPdfViewer from '@/components/ReceiptPdfViewer';
+import ReceiptViewer from '@/components/ReceiptViewer';
 import PembayaranModal from '@/components/PembayaranModal';
 import type { ReceiptData } from '@/types/receipt';
 import { buatIdemKey } from '@/lib/idemKey';
@@ -1074,7 +1074,7 @@ export default function BeliPage() {
         setSearchQ('');
         transaksi.searchNow('');
       }
-      // Tampilkan kuitansi sebagai PDF 80mm; cetak lewat PDF viewer.
+      // Tampilkan pratinjau kuitansi 80mm; cetak lewat tombol Cetak.
       if (cetak) setReceipt({ data: receiptFromBeliDoc(data) });
     } catch (e) {
       setBayarError((e as Error).message || 'Gagal menyimpan.');
@@ -1862,7 +1862,7 @@ export default function BeliPage() {
         />
       )}
       {receipt && (
-        <ReceiptPdfViewer
+        <ReceiptViewer
           data={receipt.data}
           loading={receipt.loading}
           error={receipt.error}

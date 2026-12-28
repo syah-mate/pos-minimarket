@@ -17,7 +17,7 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       // Diperlukan agar PDF viewer bawaan (Chromium) bisa tampil di dalam
-      // iframe — struk/nota ditampilkan sebagai PDF 80mm.
+      // iframe — dipakai halaman laporan.
       plugins: true,
     },
   });

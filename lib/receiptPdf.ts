@@ -3,8 +3,8 @@ import type { ReceiptData } from '@/types/receipt';
 
 // Struk / nota sebagai PDF selebar kertas thermal 80mm. Tinggi halaman
 // mengikuti isi (satu halaman panjang, seperti kertas roll), jadi tidak ada
-// potongan halaman di tengah struk. PDF ditampilkan di PDF viewer bawaan
-// browser/Electron; cetak lewat tombol print di viewer tersebut.
+// potongan halaman di tengah struk. Hanya untuk diunduh / dikirim; cetak ke
+// printer thermal memakai HTML (lihat receiptHtml.ts).
 
 const PAGE_W = 80; // mm
 const MARGIN_X = 5; // mm
@@ -23,7 +23,7 @@ const LINE_H = (pt: number) => pt * PT_TO_MM * 1.35;
 const num = (n: number | undefined) => Number(n || 0).toLocaleString('id-ID');
 const rp = (n: number | undefined) => 'Rp ' + num(n);
 
-function storeInfo(data: ReceiptData) {
+export function storeInfo(data: ReceiptData) {
   return {
     name: process.env.NEXT_PUBLIC_STORE_NAME,
     address: process.env.NEXT_PUBLIC_STORE_ADDRESS,

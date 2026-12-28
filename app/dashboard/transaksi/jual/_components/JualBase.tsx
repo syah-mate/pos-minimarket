@@ -6,7 +6,7 @@ import BarangModal, { BarangInput, EMPTY_FORM } from '@/components/BarangModal';
 import { usePembeliSearch, type PembeliOption } from '@/app/hooks/usePembeliSearch';
 import { useInfiniteSearch } from '@/app/hooks/useInfiniteSearch';
 import InfiniteScroll from '@/components/InfiniteScroll';
-import ReceiptPdfViewer from '@/components/ReceiptPdfViewer';
+import ReceiptViewer from '@/components/ReceiptViewer';
 import PembayaranModal from '@/components/PembayaranModal';
 import SatuanPicker from '@/components/SatuanPicker';
 import { getSatuanList, type SatuanItem } from '@/lib/satuan';
@@ -668,7 +668,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const showBayarRef = useRef(showBayar);
   showBayarRef.current = showBayar;
 
-  // Struk yang sedang ditampilkan di PDF viewer (setelah simpan / dari daftar).
+  // Struk yang sedang ditampilkan di pratinjau (setelah simpan / dari daftar).
   const [receipt, setReceipt] = useState<{ data: ReceiptData | null; loading?: boolean; error?: string } | null>(null);
   const closeReceipt = useCallback(() => setReceipt(null), []);
 
@@ -1033,7 +1033,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       if (!res.ok) { setBayarError(data.error || 'Gagal menyimpan.'); return; }
 
       setShowBayar(false);
-      // Tampilkan kuitansi sebagai PDF 80mm; cetak lewat PDF viewer.
+      // Tampilkan pratinjau kuitansi 80mm; cetak lewat tombol Cetak.
       if (cetak) setReceipt({ data: receiptFromDoc(data) });
 
       setShowForm(false);
@@ -1051,7 +1051,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     }
   }
 
-  // Buka struk transaksi tersimpan (dari daftar) di PDF viewer. Hanya membaca
+  // Buka struk transaksi tersimpan (dari daftar) di pratinjau. Hanya membaca
   // dokumen, TIDAK mengubah/menyimpan transaksi.
   async function openReceiptDetail(id: string) {
     setReceipt({ data: null, loading: true });
@@ -1704,9 +1704,9 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         />
       )}
 
-      {/* ── STRUK (PDF 80mm) ─────────────────────────────────────────────── */}
+      {/* ── STRUK (80mm) ─────────────────────────────────────────────────── */}
       {receipt && (
-        <ReceiptPdfViewer
+        <ReceiptViewer
           data={receipt.data}
           loading={receipt.loading}
           error={receipt.error}
