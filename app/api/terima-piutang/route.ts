@@ -1,24 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import TerimaPiutang from '@/models/TerimaPiutang';
 import TransaksiJual from '@/models/TransaksiJual';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
+import { generateRefNo, simpanTransaksiBaru } from '@/lib/simpanTransaksi';
 import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
 import { parsePaging, pagedJson } from '@/lib/paging';
 
-const MAX_RETRY_REFNO = 3;
-
-async function generateRefNo(tanggal: Date): Promise<string> {
-  const dd = String(tanggal.getDate()).padStart(2, '0');
-  const mm = String(tanggal.getMonth() + 1).padStart(2, '0');
-  const yy = String(tanggal.getFullYear()).slice(-2);
-  const prefix = `R33-${dd}${mm}${yy}`;
-  const count = await TerimaPiutang.countDocuments({ refNo: { $regex: `^${prefix}` } });
-  const seq = String(count + 1).padStart(3, '0');
-  return `${prefix}${seq}`;
-}
+const KODE_REF = 'R33';
 
 export async function GET(req: NextRequest) {
   const auth = await requireRole(['admin', 'kasir']);
@@ -30,7 +20,7 @@ export async function GET(req: NextRequest) {
   if (searchParams.get('action') === 'next-ref') {
     const dateStr = searchParams.get('date');
     const date = dateStr ? new Date(dateStr) : new Date();
-    const refNo = await generateRefNo(date);
+    const refNo = await generateRefNo(TerimaPiutang, KODE_REF, date);
     return NextResponse.json({ refNo });
   }
 
@@ -58,65 +48,39 @@ export async function POST(req: NextRequest) {
   const { tanggal, pelangganId, kasId, items = [], totalTerima, operator, ...rest } = body;
   const tanggalDate = tanggal ? new Date(tanggal) : new Date();
 
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < MAX_RETRY_REFNO; attempt++) {
-    const mongoSession = await mongoose.startSession();
-    try {
-      const result = await mongoSession.withTransaction(async (session) => {
-        const refNo: string = body.refNo || (await generateRefNo(tanggalDate));
+  return simpanTransaksiBaru(TerimaPiutang, KODE_REF, tanggalDate, body, async (meta, session) => {
+    const [doc] = await TerimaPiutang.create([{
+      ...rest, ...meta, tanggal: tanggalDate, pelangganId, kasId, items, totalTerima, operator,
+    }], { session });
 
-        const existing = await TerimaPiutang.findOne({ refNo }).session(session);
-        if (existing) throw { code: 11000, keyPattern: { refNo: 1 } };
-
-        const [doc] = await TerimaPiutang.create([{
-          ...rest, refNo, tanggal: tanggalDate, pelangganId, kasId, items, totalTerima, operator,
-        }], { session });
-
-        // Update each TransaksiJual item
-        for (const item of items) {
-          if (!item.angsuran || item.angsuran <= 0) continue;
-          const jual = await TransaksiJual.findById(item.transaksiJualId).session(session);
-          if (!jual) continue;
-          jual.lunasPiutang = (jual.lunasPiutang || 0) + item.angsuran;
-          jual.piutang = Math.max(0, (jual.piutang || 0) - item.angsuran);
-          if (jual.piutang <= 0) {
-            jual.piutangLunasTanggal = tanggalDate;
-            jual.piutangLunasOperator = operator || '';
-          }
-          await jual.save({ session });
-        }
-
-        // Decrease saldoPiutang pelanggan/cabang
-        if (pelangganId && totalTerima > 0) {
-          await ubahSaldoPiutang(pelangganId, -totalTerima, session);
-        }
-
-        // Increase kas saldo (money comes in)
-        if (kasId && totalTerima > 0) {
-          await Kas.findByIdAndUpdate(
-            kasId,
-            { $inc: { saldo: totalTerima } },
-            { session }
-          );
-        }
-
-        return doc;
-      });
-
-      return NextResponse.json(result, { status: 201 });
-    } catch (err: unknown) {
-      lastError = err;
-      const isMongoErr = (err as { code?: number; keyPattern?: Record<string, unknown> });
-      if (isMongoErr?.code === 11000 && isMongoErr?.keyPattern && 'refNo' in (isMongoErr.keyPattern || {})) {
-        if (attempt < MAX_RETRY_REFNO - 1) continue;
+    // Update each TransaksiJual item
+    for (const item of items) {
+      if (!item.angsuran || item.angsuran <= 0) continue;
+      const jual = await TransaksiJual.findById(item.transaksiJualId).session(session);
+      if (!jual) continue;
+      jual.lunasPiutang = (jual.lunasPiutang || 0) + item.angsuran;
+      jual.piutang = Math.max(0, (jual.piutang || 0) - item.angsuran);
+      if (jual.piutang <= 0) {
+        jual.piutangLunasTanggal = tanggalDate;
+        jual.piutangLunasOperator = operator || '';
       }
-      const msg = err instanceof Error ? err.message : 'Server error';
-      return NextResponse.json({ error: msg }, { status: 500 });
-    } finally {
-      await mongoSession.endSession();
+      await jual.save({ session });
     }
-  }
 
-  const msg = lastError instanceof Error ? lastError.message : 'Server error';
-  return NextResponse.json({ error: msg }, { status: 500 });
+    // Decrease saldoPiutang pelanggan/cabang
+    if (pelangganId && totalTerima > 0) {
+      await ubahSaldoPiutang(pelangganId, -totalTerima, session);
+    }
+
+    // Increase kas saldo (money comes in)
+    if (kasId && totalTerima > 0) {
+      await Kas.findByIdAndUpdate(
+        kasId,
+        { $inc: { saldo: totalTerima } },
+        { session }
+      );
+    }
+
+    return doc;
+  });
 }

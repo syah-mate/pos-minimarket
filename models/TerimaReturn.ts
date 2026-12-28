@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { idemPlugin } from '../lib/idemPlugin';
 
 export interface ITerimaReturn extends Document {
   refNo: string;
@@ -40,6 +41,7 @@ const TerimaReturnSchema = new Schema<ITerimaReturn>(
 );
 
 // ─── Index untuk sort riwayat ──────────────────────────────────────────────
+TerimaReturnSchema.plugin(idemPlugin);
 TerimaReturnSchema.index({ tanggal: -1, createdAt: -1 });
 
 const TerimaReturn: Model<ITerimaReturn> =

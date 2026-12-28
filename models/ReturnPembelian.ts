@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { idemPlugin } from '../lib/idemPlugin';
 
 export interface IReturnPembelian extends Document {
   refNo: string;
@@ -46,6 +47,7 @@ const ReturnPembelianSchema = new Schema<IReturnPembelian>(
 );
 
 // ─── Index untuk sort riwayat ──────────────────────────────────────────────
+ReturnPembelianSchema.plugin(idemPlugin);
 ReturnPembelianSchema.index({ tanggal: -1, createdAt: -1 });
 
 const ReturnPembelian: Model<IReturnPembelian> =

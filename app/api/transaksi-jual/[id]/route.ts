@@ -4,6 +4,7 @@ import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
+import { cekRefNoEdit } from '@/lib/simpanTransaksi';
 import { stokQty } from '@/lib/satuan';
 import { hitungBayar } from '@/lib/pembayaran';
 import { ubahSaldoPiutang } from '@/lib/saldoPiutang';
@@ -41,6 +42,8 @@ export async function PUT(
   const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar);
   if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
   const { bayar, kembalian } = hasilBayar;
+  const errorRefNo = await cekRefNoEdit(TransaksiJual, id, body.refNo);
+  if (errorRefNo) return NextResponse.json({ error: errorRefNo }, { status: 409 });
 
   // Revert stok lama
   for (const item of old.items) {

@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
+import { generateRefNo, simpanTransaksiBaru } from '@/lib/simpanTransaksi';
 import { stokQty } from '@/lib/satuan';
 import { parsePaging, pagedJson, isReport, DEFAULT_LIMIT, MAX_LIMIT, REPORT_MAX_LIMIT } from '@/lib/paging';
 import { escapeRegex } from '@/lib/searchTokens';
@@ -20,22 +20,7 @@ const REPORT_FIELDS = 'refNo tanggal jenis pembayaran operator disc';
 const REPORT_ITEM_FIELDS =
   'items.barangId items.namaBarang items.qty items.harga items.discRp items.subtotal';
 
-const MAX_RETRY_REFNO = 3;
-
-async function generateRefNo(tanggal: Date): Promise<string> {
-  const dd = String(tanggal.getDate()).padStart(2, '0');
-  const mm = String(tanggal.getMonth() + 1).padStart(2, '0');
-  const yy = String(tanggal.getFullYear()).slice(-2);
-  const prefix = `JL-${dd}${mm}${yy}`;
-  const count = await TransaksiJual.countDocuments({ refNo: { $regex: `^${prefix}` } });
-  const seq = String(count + 1).padStart(3, '0');
-  return `${prefix}${seq}`;
-}
-
-async function generateRefNoWithRetry(tanggal: Date): Promise<string> {
-  const refNo = await generateRefNo(tanggal);
-  return refNo;
-}
+const KODE_REF = 'JL';
 
 export async function GET(req: NextRequest) {
   const auth = await requireRole(['admin', 'kasir']);
@@ -47,7 +32,7 @@ export async function GET(req: NextRequest) {
   if (searchParams.get('action') === 'next-ref') {
     const dateStr = searchParams.get('date');
     const date = dateStr ? new Date(dateStr) : new Date();
-    const refNo = await generateRefNo(date);
+    const refNo = await generateRefNo(TransaksiJual, KODE_REF, date);
     return NextResponse.json({ refNo });
   }
 
@@ -134,95 +119,58 @@ export async function POST(req: NextRequest) {
   if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
   const { bayar, kembalian } = hasilBayar;
 
-  // Retry loop for refNo collision
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < MAX_RETRY_REFNO; attempt++) {
-    const mongoSession = await mongoose.startSession();
-    try {
-      const result = await mongoSession.withTransaction(async (session) => {
-        // Generate unique refNo
-        const refNo: string = body.refNo
-          ? body.refNo
-          : await generateRefNoWithRetry(tanggalDate);
+  return simpanTransaksiBaru(TransaksiJual, KODE_REF, tanggalDate, body, async (meta, session) => {
+    const isKredit = pembayaran !== 'Cash';
+    const piutang = isKredit ? grandTotal : 0;
+    // Penjualan Cash → uang masuk ke kas yang dipilih.
+    const kasMutasi = !isKredit && rest.kasId && grandTotal > 0 ? grandTotal : 0;
 
-        const existing = await TransaksiJual.findOne({ refNo }).session(session);
-        if (existing) {
-          throw { code: 11000, keyPattern: { refNo: 1 } }; // simulate duplicate to trigger retry
-        }
-
-        const isKredit = pembayaran !== 'Cash';
-        const piutang = isKredit ? grandTotal : 0;
-        // Penjualan Cash → uang masuk ke kas yang dipilih.
-        const kasMutasi = !isKredit && rest.kasId && grandTotal > 0 ? grandTotal : 0;
-
-        // Validate stock sebelum decrement. Kebutuhan dijumlah per barang dalam
-        // satuan terkecil — satu barang bisa muncul di beberapa baris (PCS & DOS).
-        const butuh = new Map<string, number>();
-        for (const item of items) {
-          if (!item.barangId || !item.qty) continue;
-          butuh.set(item.barangId, (butuh.get(item.barangId) ?? 0) + stokQty(item));
-        }
-        for (const [barangId, qty] of butuh) {
-          const barang = await Barang.findById(barangId).session(session);
-          if (!barang) {
-            throw new Error(`Barang dengan ID ${barangId} tidak ditemukan`);
-          }
-          if (barang.stok < qty) {
-            throw new Error(
-              `Stok ${barang.nama} tidak cukup (tersisa ${barang.stok}, dibutuhkan ${qty})`
-            );
-          }
-        }
-
-        // Create transaksi
-        const [transaksi] = await TransaksiJual.create([{
-          ...rest, refNo, tanggal: tanggalDate, pembayaran,
-          grandTotal: grandTotal || 0, piutang, items,
-          pelangganId: pelangganId || '', kasMutasi, bayar, kembalian,
-        }], { session });
-
-        // Tambah saldo kas jika Cash
-        if (kasMutasi > 0) {
-          await Kas.findByIdAndUpdate(rest.kasId, { $inc: { saldo: kasMutasi } }, { session });
-        }
-
-        // Kurangi stok barang
-        for (const item of items) {
-          if (!item.barangId || !item.qty) continue;
-          await Barang.findByIdAndUpdate(
-            item.barangId,
-            { $inc: { stok: -stokQty(item) } },
-            { session }
-          );
-        }
-
-        // Update saldo piutang pelanggan/cabang jika Kredit
-        if (isKredit && pelangganId && grandTotal > 0) {
-          await ubahSaldoPiutang(pelangganId, grandTotal, session);
-        }
-
-        return transaksi;
-      });
-
-      return NextResponse.json(result, { status: 201 });
-    } catch (err: unknown) {
-      lastError = err;
-      // Check if it's a duplicate key error on refNo → retry
-      const isMongoErr = (err as { code?: number; keyPattern?: Record<string, unknown> });
-      if (
-        isMongoErr?.code === 11000 &&
-        isMongoErr?.keyPattern &&
-        'refNo' in (isMongoErr.keyPattern || {})
-      ) {
-        if (attempt < MAX_RETRY_REFNO - 1) continue; // retry
-      }
-      const message = err instanceof Error ? err.message : 'Server error';
-      return NextResponse.json({ error: message }, { status: 500 });
-    } finally {
-      await mongoSession.endSession();
+    // Validate stock sebelum decrement. Kebutuhan dijumlah per barang dalam
+    // satuan terkecil — satu barang bisa muncul di beberapa baris (PCS & DOS).
+    const butuh = new Map<string, number>();
+    for (const item of items) {
+      if (!item.barangId || !item.qty) continue;
+      butuh.set(item.barangId, (butuh.get(item.barangId) ?? 0) + stokQty(item));
     }
-  }
+    for (const [barangId, qty] of butuh) {
+      const barang = await Barang.findById(barangId).session(session);
+      if (!barang) {
+        throw new Error(`Barang dengan ID ${barangId} tidak ditemukan`);
+      }
+      if (barang.stok < qty) {
+        throw new Error(
+          `Stok ${barang.nama} tidak cukup (tersisa ${barang.stok}, dibutuhkan ${qty})`
+        );
+      }
+    }
 
-  const message = lastError instanceof Error ? lastError.message : 'Server error';
-  return NextResponse.json({ error: message }, { status: 500 });
+    // Create transaksi
+    const [transaksi] = await TransaksiJual.create([{
+      ...rest, ...meta, tanggal: tanggalDate, pembayaran,
+      grandTotal: grandTotal || 0, piutang, items,
+      pelangganId: pelangganId || '', kasMutasi, bayar, kembalian,
+    }], { session });
+
+    // Tambah saldo kas jika Cash
+    if (kasMutasi > 0) {
+      await Kas.findByIdAndUpdate(rest.kasId, { $inc: { saldo: kasMutasi } }, { session });
+    }
+
+    // Kurangi stok barang
+    for (const item of items) {
+      if (!item.barangId || !item.qty) continue;
+      await Barang.findByIdAndUpdate(
+        item.barangId,
+        { $inc: { stok: -stokQty(item) } },
+        { session }
+      );
+    }
+
+    // Update saldo piutang pelanggan/cabang jika Kredit
+    if (isKredit && pelangganId && grandTotal > 0) {
+      await ubahSaldoPiutang(pelangganId, grandTotal, session);
+    }
+
+    return transaksi;
+  });
 }

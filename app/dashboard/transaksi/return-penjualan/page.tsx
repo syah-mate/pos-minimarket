@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { pickList } from '@/lib/apiList';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { usePembeliSearch, type PembeliOption } from '@/app/hooks/usePembeliSearch';
+import { buatIdemKey } from '@/lib/idemKey';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -274,6 +275,8 @@ export default function ReturnPenjualanPage() {
 
   // Form header
   const [refNo, setRefNo] = useState('');
+  // Identitas form baru: idemKey mencegah simpan ganda.
+  const idemKeyRef = useRef('');
   const [tanggal, setTanggal] = useState(todayStr());
   const [jenisPelanggan, setJenisPelanggan] = useState<'Pelanggan' | 'Umum'>('Pelanggan');
   const [pelangganId, setPelangganId] = useState('');
@@ -339,6 +342,7 @@ export default function ReturnPenjualanPage() {
     const today = todayStr();
     const res = await fetch(`/api/return-penjualan?action=next-ref&date=${today}`);
     const { refNo: nr } = await res.json();
+    idemKeyRef.current = buatIdemKey();
     setRefNo(nr); setTanggal(today);
     setShowForm(true);
   }
@@ -434,13 +438,14 @@ export default function ReturnPenjualanPage() {
     if (validItems.length === 0) { setError('Minimal 1 item harus diisi.'); return; }
     setSaving(true);
     try {
+      const isEdit = !!editId;
       const body = {
+        ...(isEdit ? {} : { idemKey: idemKeyRef.current }),
         refNo, tanggal, jenisPelanggan, pelangganId, pelangganKode, pelangganNama, pelangganAlamat,
         kasId, kasKode, kasNama, operator,
         totalKembaliUang, totalPotongPiutang, totalRtr,
         items: validItems.map(({ _key, noFakturInput, ...r }) => r),
       };
-      const isEdit = !!editId;
       const url = isEdit ? `/api/return-penjualan/${editId}` : '/api/return-penjualan';
       const res = await fetch(url, {
         method: isEdit ? 'PUT' : 'POST',

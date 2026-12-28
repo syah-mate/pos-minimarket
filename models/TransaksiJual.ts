@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { idemPlugin } from '../lib/idemPlugin';
 
 export type JenisJual = 'toko' | 'partai' | 'cabang';
 
@@ -107,6 +108,7 @@ const TransaksiJualSchema = new Schema<ITransaksiJual>(
 );
 
 // ─── Indexes untuk filter & sort riwayat transaksi ─────────────────────────
+TransaksiJualSchema.plugin(idemPlugin);
 TransaksiJualSchema.index({ tanggal: -1, createdAt: -1 });
 TransaksiJualSchema.index({ pelangganId: 1, tanggal: -1 });
 TransaksiJualSchema.index({ jenis: 1, tanggal: -1 });

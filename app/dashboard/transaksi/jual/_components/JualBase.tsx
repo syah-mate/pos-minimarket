@@ -12,6 +12,7 @@ import SatuanPicker from '@/components/SatuanPicker';
 import { getSatuanList, type SatuanItem } from '@/lib/satuan';
 import type { ReceiptData } from '@/types/receipt';
 import { FiPrinter } from 'react-icons/fi';
+import { buatIdemKey } from '@/lib/idemKey';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -640,6 +641,9 @@ function JualBaseContent({ jenis }: JualBaseProps) {
 
   // Form header
   const [refNo, setRefNo] = useState('');
+  // Identitas form baru: idemKey mencegah simpan ganda; refNo = nomor saran server, untuk
+  // mengetahui apakah pengguna menggantinya.
+  const formBaruRef = useRef({ idemKey: '', refNo: '' });
   const [tanggal, setTanggal] = useState(todayStr());
   const [pelangganId, setPelangganId] = useState('');
   const [pelangganKode, setPelangganKode] = useState('');
@@ -895,6 +899,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     const { refNo: nr } = await refRes.json();
     const kasList: KasOption[] = await kasRes.json();
     const defaultKas = kasList.find(k => k.nama.toUpperCase() === 'KAS TOKO') ?? kasList[0] ?? null;
+    formBaruRef.current = { idemKey: buatIdemKey(), refNo: nr };
     setEditId(null); setRefNo(nr); setTanggal(today);
     setPelangganId(''); setPelangganKode(''); setPelangganNama(''); setPelangganAlamat('');
     setKasId(defaultKas?._id ?? ''); setKasKode(defaultKas?.kode ?? ''); setKasNama(defaultKas?.nama ?? '');
@@ -1003,7 +1008,12 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       const jatuhTempo = pembayaran !== 'Cash' && resolvedTempoHari > 0
         ? (() => { const d = new Date(tanggal); d.setDate(d.getDate() + resolvedTempoHari); return d.toISOString(); })()
         : null;
+      const isEdit = !!editId;
       const body = {
+        ...(isEdit ? {} : {
+          idemKey: formBaruRef.current.idemKey,
+          refNoManual: refNo.trim() !== '' && refNo.trim() !== formBaruRef.current.refNo,
+        }),
         refNo, tanggal, jenis, pelangganId, pelangganKode, pelangganNama, pelangganAlamat,
         kasId, kasKode, kasNama, spg, pembayaran, tempoHari: resolvedTempoHari, jatuhTempo, keterangan,
         cabangId, cabangKode, cabangNama,
@@ -1012,7 +1022,6 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         items: validItems.map(({ _key, ...r }) => r),
         operator: 'admin',
       };
-      const isEdit = !!editId;
       const url = isEdit ? `/api/transaksi-jual/${editId}` : '/api/transaksi-jual';
       const res = await fetch(url, {
         method: isEdit ? 'PUT' : 'POST',

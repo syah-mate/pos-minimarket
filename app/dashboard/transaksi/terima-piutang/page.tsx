@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { fetchAllPages, pickList } from '@/lib/apiList';
 import { usePembeliSearch, cariPembeliByKode, type PembeliOption } from '@/app/hooks/usePembeliSearch';
+import { buatIdemKey } from '@/lib/idemKey';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -428,6 +429,8 @@ export default function TerimaPiutangPage() {
 
   // Form fields
   const [refNo, setRefNo] = useState('');
+  // Identitas form baru: idemKey mencegah simpan ganda.
+  const idemKeyRef = useRef('');
   const [tanggal, setTanggal] = useState(todayStr());
   const [pelangganId, setPelangganId] = useState('');
   const [pelangganKode, setPelangganKode] = useState('');
@@ -491,6 +494,7 @@ export default function TerimaPiutangPage() {
     const today = todayStr();
     const res = await fetch(`/api/terima-piutang?action=next-ref&date=${today}`);
     const { refNo: nr } = await res.json();
+    idemKeyRef.current = buatIdemKey();
     setRefNo(nr); setTanggal(today);
     setShowForm(true);
   }
@@ -602,13 +606,14 @@ export default function TerimaPiutangPage() {
     if (!kasId) { setError('Pilih kas penerimaan.'); return; }
     setSaving(true);
     try {
+      const isEdit = !!editId;
       const body = {
+        ...(isEdit ? {} : { idemKey: idemKeyRef.current }),
         refNo, tanggal, pelangganId, pelangganKode, pelangganNama, pelangganAlamat,
         kasId, kasKode, kasNama, keterangan, operator,
         totalTerima,
         items: validItems.map(({ _key, noPiutangInput, ...r }) => r),
       };
-      const isEdit = !!editId;
       const url = isEdit ? `/api/terima-piutang/${editId}` : '/api/terima-piutang';
       const res = await fetch(url, {
         method: isEdit ? 'PUT' : 'POST',

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { fetchAllPages, pickList } from '@/lib/apiList';
+import { buatIdemKey } from '@/lib/idemKey';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -281,6 +282,8 @@ export default function BayarHutangPage() {
 
   // Form fields
   const [refNo, setRefNo] = useState('');
+  // Identitas form baru: idemKey mencegah simpan ganda.
+  const idemKeyRef = useRef('');
   const [tanggal, setTanggal] = useState(todayStr());
   const [supplierId, setSupplierId] = useState('');
   const [supplierKode, setSupplierKode] = useState('');
@@ -345,6 +348,7 @@ export default function BayarHutangPage() {
     const today = todayStr();
     const res = await fetch(`/api/bayar-hutang?action=next-ref&date=${today}`);
     const { refNo: nr } = await res.json();
+    idemKeyRef.current = buatIdemKey();
     setRefNo(nr); setTanggal(today);
     setShowForm(true);
   }
@@ -468,13 +472,14 @@ export default function BayarHutangPage() {
     if (!kasId) { setError('Pilih kas pembayaran.'); return; }
     setSaving(true);
     try {
+      const isEdit = !!editId;
       const body = {
+        ...(isEdit ? {} : { idemKey: idemKeyRef.current }),
         refNo, tanggal, supplierId, supplierKode, supplierNama, supplierAlamat,
         kasId, kasKode, kasNama, keterangan, operator,
         totalBayar,
         items: validItems.map(({ _key, noHutangInput, ...r }) => r),
       };
-      const isEdit = !!editId;
       const url = isEdit ? `/api/bayar-hutang/${editId}` : '/api/bayar-hutang';
       const res = await fetch(url, {
         method: isEdit ? 'PUT' : 'POST',

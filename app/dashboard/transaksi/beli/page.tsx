@@ -11,6 +11,7 @@ import { getSatuanList, type SatuanItem } from '@/lib/satuan';
 import ReceiptPdfViewer from '@/components/ReceiptPdfViewer';
 import PembayaranModal from '@/components/PembayaranModal';
 import type { ReceiptData } from '@/types/receipt';
+import { buatIdemKey } from '@/lib/idemKey';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -596,6 +597,9 @@ export default function BeliPage() {
 
   // Form header state
   const [refNo, setRefNo] = useState('');
+  // Identitas form baru: idemKey mencegah simpan ganda; refNo = nomor saran server, untuk
+  // mengetahui apakah pengguna menggantinya.
+  const formBaruRef = useRef({ idemKey: '', refNo: '' });
   const [tanggal, setTanggal] = useState(todayStr());
   const [supplierId, setSupplierId] = useState('');
   const [supplierNama, setSupplierNama] = useState('');
@@ -726,6 +730,7 @@ export default function BeliPage() {
     const today = todayStr();
     const res = await fetch(`/api/transaksi-beli?action=next-ref&date=${today}`);
     const { refNo: nr } = await res.json();
+    formBaruRef.current = { idemKey: buatIdemKey(), refNo: nr };
     setRefNo(nr);
     setTanggal(today);
     setSupplierId(''); setSupplierNama(''); setSupplierAlamat('');
@@ -1032,7 +1037,12 @@ export default function BeliPage() {
       const jatuhTempo = pembayaran !== 'Cash' && resolvedTempoHari > 0
         ? (() => { const d = new Date(tanggal); d.setDate(d.getDate() + resolvedTempoHari); return d.toISOString(); })()
         : null;
+      const isEdit = !!editId;
       const body = {
+        ...(isEdit ? {} : {
+          idemKey: formBaruRef.current.idemKey,
+          refNoManual: refNo.trim() !== '' && refNo.trim() !== formBaruRef.current.refNo,
+        }),
         refNo, tanggal, supplierId, supplierNama, supplierAlamat,
         kasId, kasKode, kasNama, keterangan, pembayaran,
         tempoHari: resolvedTempoHari,
@@ -1046,7 +1056,6 @@ export default function BeliPage() {
         cetakBarcode, updateHargaJual,
         operator: 'admin',
       };
-      const isEdit = !!editId;
       const url = isEdit ? `/api/transaksi-beli/${editId}` : '/api/transaksi-beli';
       const method = isEdit ? 'PUT' : 'POST';
       const res = await fetch(url, {

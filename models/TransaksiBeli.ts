@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { idemPlugin } from '../lib/idemPlugin';
 
 export interface IItemBeli {
   barangId: string;
@@ -117,6 +118,7 @@ const TransaksBeliSchema = new Schema<ITransaksiBeli>(
 );
 
 // ─── Indexes untuk filter & sort riwayat transaksi ─────────────────────────
+TransaksBeliSchema.plugin(idemPlugin);
 TransaksBeliSchema.index({ tanggal: -1, createdAt: -1 });
 TransaksBeliSchema.index({ supplierId: 1, tanggal: -1 });
 TransaksBeliSchema.index({ pembayaran: 1, hutang: 1 });

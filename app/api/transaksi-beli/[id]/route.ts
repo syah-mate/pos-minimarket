@@ -5,6 +5,7 @@ import Barang from '@/models/Barang';
 import Supplier from '@/models/Supplier';
 import Kas from '@/models/Kas';
 import { requireRole } from '@/lib/authz';
+import { cekRefNoEdit } from '@/lib/simpanTransaksi';
 import { hitungBayar } from '@/lib/pembayaran';
 
 export async function GET(
@@ -40,6 +41,8 @@ export async function PUT(
   const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar);
   if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
   const { bayar, kembalian } = hasilBayar;
+  const errorRefNo = await cekRefNoEdit(TransaksiBeli, id, body.refNo);
+  if (errorRefNo) return NextResponse.json({ error: errorRefNo }, { status: 409 });
 
   // Revert stok dari items lama
   for (const item of old.items) {

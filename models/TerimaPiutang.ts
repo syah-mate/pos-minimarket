@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { idemPlugin } from '../lib/idemPlugin';
 
 export interface IItemTerimaPiutang {
   transaksiJualId: string;
@@ -59,6 +60,7 @@ const TerimaPiutangSchema = new Schema<ITerimaPiutang>(
 );
 
 // ─── Index untuk sort riwayat ──────────────────────────────────────────────
+TerimaPiutangSchema.plugin(idemPlugin);
 TerimaPiutangSchema.index({ tanggal: -1, createdAt: -1 });
 
 const TerimaPiutang: Model<ITerimaPiutang> =

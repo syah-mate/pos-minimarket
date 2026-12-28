@@ -1,22 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import ReturnPembelian from '@/models/ReturnPembelian';
 import Barang from '@/models/Barang';
 import { requireRole } from '@/lib/authz';
+import { generateRefNo, simpanTransaksiBaru } from '@/lib/simpanTransaksi';
 import { parsePaging, pagedJson } from '@/lib/paging';
 
-const MAX_RETRY_REFNO = 3;
-
-async function generateRefNo(tanggal: Date): Promise<string> {
-  const dd = String(tanggal.getDate()).padStart(2, '0');
-  const mm = String(tanggal.getMonth() + 1).padStart(2, '0');
-  const yy = String(tanggal.getFullYear()).slice(-2);
-  const prefix = `R22-${dd}${mm}${yy}`;
-  const count = await ReturnPembelian.countDocuments({ refNo: { $regex: `^${prefix}` } });
-  const seq = String(count + 1).padStart(3, '0');
-  return `${prefix}${seq}`;
-}
+const KODE_REF = 'R22';
 
 export async function GET(req: NextRequest) {
   const auth = await requireRole(['admin', 'kasir']);
@@ -28,7 +18,7 @@ export async function GET(req: NextRequest) {
   if (searchParams.get('action') === 'next-ref') {
     const dateStr = searchParams.get('date');
     const date = dateStr ? new Date(dateStr) : new Date();
-    const refNo = await generateRefNo(date);
+    const refNo = await generateRefNo(ReturnPembelian, KODE_REF, date);
     return NextResponse.json({ refNo });
   }
 
@@ -63,55 +53,29 @@ export async function POST(req: NextRequest) {
   const { barangId, qty, satuanType, isi = 1, tanggal, ...rest } = body;
   const tanggalDate = tanggal ? new Date(tanggal) : new Date();
 
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < MAX_RETRY_REFNO; attempt++) {
-    const mongoSession = await mongoose.startSession();
-    try {
-      const result = await mongoSession.withTransaction(async (session) => {
-        const refNo: string = body.refNo || (await generateRefNo(tanggalDate));
-
-        const existing = await ReturnPembelian.findOne({ refNo }).session(session);
-        if (existing) throw { code: 11000, keyPattern: { refNo: 1 } };
-
-        // Validate stock: return pembelian mengurangi stok
-        if (barangId && qty > 0) {
-          const dec = satuanType === 'beli' ? qty * (isi || 1) : qty;
-          const barang = await Barang.findById(barangId).session(session);
-          if (!barang) throw new Error(`Barang dengan ID ${barangId} tidak ditemukan`);
-          if (barang.stok < dec) {
-            throw new Error(
-              `Stok ${barang.nama} tidak cukup (tersisa ${barang.stok}, dibutuhkan ${dec})`
-            );
-          }
-        }
-
-        const [doc] = await ReturnPembelian.create([{
-          ...rest, refNo, tanggal: tanggalDate, barangId, qty, satuanType, isi,
-        }], { session });
-
-        // Kurangi stok
-        if (barangId && qty > 0) {
-          const dec = satuanType === 'beli' ? qty * (isi || 1) : qty;
-          await Barang.findByIdAndUpdate(barangId, { $inc: { stok: -dec } }, { session });
-        }
-
-        return doc;
-      });
-
-      return NextResponse.json(result, { status: 201 });
-    } catch (err: unknown) {
-      lastError = err;
-      const isMongoErr = (err as { code?: number; keyPattern?: Record<string, unknown> });
-      if (isMongoErr?.code === 11000 && isMongoErr?.keyPattern && 'refNo' in (isMongoErr.keyPattern || {})) {
-        if (attempt < MAX_RETRY_REFNO - 1) continue;
+  return simpanTransaksiBaru(ReturnPembelian, KODE_REF, tanggalDate, body, async (meta, session) => {
+    // Validate stock: return pembelian mengurangi stok
+    if (barangId && qty > 0) {
+      const dec = satuanType === 'beli' ? qty * (isi || 1) : qty;
+      const barang = await Barang.findById(barangId).session(session);
+      if (!barang) throw new Error(`Barang dengan ID ${barangId} tidak ditemukan`);
+      if (barang.stok < dec) {
+        throw new Error(
+          `Stok ${barang.nama} tidak cukup (tersisa ${barang.stok}, dibutuhkan ${dec})`
+        );
       }
-      const message = err instanceof Error ? err.message : 'Server error';
-      return NextResponse.json({ error: message }, { status: 500 });
-    } finally {
-      await mongoSession.endSession();
     }
-  }
 
-  const message = lastError instanceof Error ? lastError.message : 'Server error';
-  return NextResponse.json({ error: message }, { status: 500 });
+    const [doc] = await ReturnPembelian.create([{
+      ...rest, ...meta, tanggal: tanggalDate, barangId, qty, satuanType, isi,
+    }], { session });
+
+    // Kurangi stok
+    if (barangId && qty > 0) {
+      const dec = satuanType === 'beli' ? qty * (isi || 1) : qty;
+      await Barang.findByIdAndUpdate(barangId, { $inc: { stok: -dec } }, { session });
+    }
+
+    return doc;
+  });
 }

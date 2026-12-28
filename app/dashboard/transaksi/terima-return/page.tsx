@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { pickList } from '@/lib/apiList';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
+import { buatIdemKey } from '@/lib/idemKey';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -205,6 +206,8 @@ export default function TerimaReturnPage() {
 
   // Form fields
   const [refNo, setRefNo] = useState('');
+  // Identitas form baru: idemKey mencegah simpan ganda.
+  const idemKeyRef = useRef('');
   const [tanggal, setTanggal] = useState(todayStr());
   const [barangId, setBarangId] = useState('');
   const [namaBarang, setNamaBarang] = useState('');
@@ -261,6 +264,7 @@ export default function TerimaReturnPage() {
     const today = todayStr();
     const res = await fetch(`/api/terima-return?action=next-ref&date=${today}`);
     const { refNo: nr } = await res.json();
+    idemKeyRef.current = buatIdemKey();
     setRefNo(nr); setTanggal(today);
     setMode('tambah');
   }
@@ -326,12 +330,13 @@ export default function TerimaReturnPage() {
     if (qttyTerima <= 0) { setError('QTTY Terima harus lebih dari 0.'); return; }
     setSaving(true);
     try {
+      const isEdit = mode === 'edit';
       const body = {
+        ...(isEdit ? {} : { idemKey: idemKeyRef.current }),
         refNo, tanggal, barangId, namaBarang, satuan, satuanType, isi,
         refReturn, tglReturn: tglReturn || null,
         snLama, qttyTerima, keterangan, snBaru, operator,
       };
-      const isEdit = mode === 'edit';
       const url = isEdit ? `/api/terima-return/${editId}` : '/api/terima-return';
       const res = await fetch(url, {
         method: isEdit ? 'PUT' : 'POST',
