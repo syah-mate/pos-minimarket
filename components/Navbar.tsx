@@ -329,16 +329,7 @@ const TABS: NavTab[] = [
               { label: 'Stok Opname',   href: '/dashboard/laporan/stok/opname' },
             ],
           },
-          {
-            label: 'Piutang',
-            // colorKey = key hak akses yang sudah ada; berlaku untuk kedua submenu.
-            colorKey: '/dashboard/laporan/piutang-pelanggan',
-            icon: <IconLaporanPiutang />,
-            subItems: [
-              { label: 'Rekap Piutang', href: '/dashboard/laporan/piutang-pelanggan' },
-              { label: 'By Pelanggan',  href: '/dashboard/laporan/piutang-pelanggan/by-pelanggan' },
-            ],
-          },
+          { label: 'Piutang', href: '/dashboard/laporan/piutang-pelanggan', icon: <IconLaporanPiutang /> },
           { label: 'Laba Rugi', href: '/dashboard/laporan/laba-rugi', icon: <IconLaporanLabaRugi /> },
         ],
       },

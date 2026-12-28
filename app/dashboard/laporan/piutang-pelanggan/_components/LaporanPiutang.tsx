@@ -17,58 +17,42 @@ function todayStr() {
 interface PilihPelangganProps {
   opsi: BarisPiutang[];
   /** Id yang dipilih; kosong = semua. */
-  value: string[];
-  onChange: (ids: string[]) => void;
-  /** Boleh memilih lebih dari satu; pilihan tampil sebagai label di dalam kolom. */
-  multi?: boolean;
+  value: string;
+  onChange: (id: string) => void;
   disabled?: boolean;
 }
 
-function PilihPelanggan({ opsi, value, onChange, multi, disabled }: PilihPelangganProps) {
+function PilihPelanggan({ opsi, value, onChange, disabled }: PilihPelangganProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [buka, setBuka] = useState(false);
-  // null = tidak sedang mengetik; mode tunggal menampilkan pilihan yang aktif.
+  // null = tidak sedang mengetik; input menampilkan pilihan yang aktif.
   const [ketik, setKetik] = useState<string | null>(null);
   const [sorot, setSorot] = useState(0);
 
   const opsiPembeli = opsi.map((p) => ({
     id: p._id,
     label: `${p.kode} — ${namaTampil(p)}`,
-    nama: namaTampil(p),
     adaPiutang: p.totSisa > 0,
   }));
-  const terpilih = opsiPembeli.filter((o) => value.includes(o.id));
-  // Mode multi: yang sudah dipilih pindah ke dalam kolom, jadi hilang dari daftar.
-  const daftar = multi
-    ? opsiPembeli.filter((o) => !value.includes(o.id))
-    : [{ id: SEMUA, label: 'Semua Pelanggan & Cabang', nama: '', adaPiutang: true }, ...opsiPembeli];
+  const daftar = [{ id: SEMUA, label: 'Semua Pelanggan & Cabang', adaPiutang: true }, ...opsiPembeli];
   const kata = (ketik ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   const hasil = kata.length
     ? daftar.filter((o) => o.id !== SEMUA && kata.every((k) => o.label.toLowerCase().includes(k)))
     : daftar;
-  const labelTunggal = multi ? '' : terpilih[0]?.label ?? '';
+  const labelTerpilih = opsiPembeli.find((o) => o.id === value)?.label ?? '';
 
   const bukaDaftar = () => {
     if (buka || disabled) return;
-    setSorot(multi ? 0 : Math.max(0, daftar.findIndex((o) => value.includes(o.id))));
+    setSorot(Math.max(0, daftar.findIndex((o) => o.id === value)));
     setBuka(true);
   };
   const tutup = () => {
     setBuka(false);
     setKetik(null);
   };
-  const hapus = (id: string) => onChange(value.filter((v) => v !== id));
   const pilih = (id: string) => {
-    if (!multi) {
-      onChange(id === SEMUA ? [] : [id]);
-      tutup();
-      return;
-    }
-    onChange([...value, id]);
-    // Daftar tetap terbuka & ketikan dikosongkan supaya bisa langsung mencari berikutnya;
-    // sorotan pindah ke pelanggan sesudah yang baru dipilih.
-    setKetik(null);
-    setSorot(Math.max(0, Math.min(daftar.findIndex((o) => o.id === id), daftar.length - 2)));
+    onChange(id === SEMUA ? '' : id);
+    tutup();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -82,8 +66,6 @@ function PilihPelanggan({ opsi, value, onChange, multi, disabled }: PilihPelangg
       if (hasil[sorot]) pilih(hasil[sorot].id);
     } else if (e.key === 'Escape') {
       tutup();
-    } else if (e.key === 'Backspace' && multi && !ketik && value.length) {
-      onChange(value.slice(0, -1));
     }
   };
 
@@ -102,25 +84,7 @@ function PilihPelanggan({ opsi, value, onChange, multi, disabled }: PilihPelangg
           disabled ? 'bg-gray-50 opacity-60' : 'bg-white'
         }`}
       >
-        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1 px-2 py-1.5 max-h-40 overflow-y-auto">
-          {multi &&
-            terpilih.map((o) => (
-              <span key={o.id} title={o.label} className="inline-flex items-center max-w-full bg-gray-200 text-gray-700 rounded-sm">
-                <span className="truncate pl-2 pr-1 py-0.5">{o.nama}</span>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    hapus(o.id);
-                  }}
-                  aria-label={`Hapus ${o.nama}`}
-                  className="self-stretch px-1.5 font-bold rounded-r-sm hover:bg-red-100 hover:text-red-600"
-                >
-                  ×
-                </button>
-              </span>
-            ))}
+        <div className="flex-1 min-w-0 flex items-center px-2 py-1.5">
           <input
             ref={inputRef}
             id="filter-pelanggan"
@@ -132,8 +96,8 @@ function PilihPelanggan({ opsi, value, onChange, multi, disabled }: PilihPelangg
             aria-activedescendant={buka && hasil[sorot] ? `opsi-pelanggan-${hasil[sorot].id}` : undefined}
             autoComplete="off"
             disabled={disabled}
-            value={ketik ?? labelTunggal}
-            placeholder={multi && value.length ? '' : buka ? 'Ketik nama atau kode...' : 'Semua Pelanggan & Cabang'}
+            value={ketik ?? labelTerpilih}
+            placeholder={buka ? 'Ketik nama atau kode...' : 'Semua Pelanggan & Cabang'}
             onFocus={(e) => {
               e.target.select();
               bukaDaftar();
@@ -143,27 +107,27 @@ function PilihPelanggan({ opsi, value, onChange, multi, disabled }: PilihPelangg
               setKetik(e.target.value);
               setSorot(0);
               setBuka(true);
-              // Mode tunggal: input dikosongkan = kembali ke semua pelanggan.
-              if (!multi && !e.target.value) onChange([]);
+              // Input dikosongkan = kembali ke semua pelanggan.
+              if (!e.target.value) onChange('');
             }}
             onKeyDown={handleKeyDown}
             className={`flex-1 min-w-16 px-1 py-0.5 bg-transparent outline-none ${buka ? '' : 'placeholder:text-gray-800'}`}
           />
         </div>
 
-        {value.length > 0 && (
+        {value && (
           <button
             type="button"
             tabIndex={-1}
             disabled={disabled}
             onClick={(e) => {
               e.stopPropagation();
-              onChange([]);
+              onChange('');
               setKetik(null);
               setSorot(0);
             }}
-            aria-label="Hapus semua pilihan"
-            title="Hapus semua pilihan"
+            aria-label="Hapus pilihan"
+            title="Hapus pilihan"
             className="px-2 text-lg leading-none text-gray-400 hover:text-gray-700"
           >
             ×
@@ -192,13 +156,12 @@ function PilihPelanggan({ opsi, value, onChange, multi, disabled }: PilihPelangg
         <ul
           id="daftar-pelanggan"
           role="listbox"
-          aria-multiselectable={multi}
           // Cegah input kehilangan fokus saat daftar diklik atau digulir.
           onMouseDown={(e) => e.preventDefault()}
           className="absolute z-20 mt-1 w-full max-h-60 overflow-y-auto bg-white border border-gray-200 rounded shadow-lg text-sm py-1"
         >
           {hasil.map((o, i) => {
-            const aktif = o.id === SEMUA ? value.length === 0 : value.includes(o.id);
+            const aktif = o.id === (value || SEMUA);
             return (
               <li
                 key={o.id}
@@ -229,14 +192,13 @@ interface LaporanPiutangProps {
   judul: string;
   /** Isi pilihan filter. Harus fungsi yang stabil (di luar komponen). */
   muatOpsi: () => Promise<BarisPiutang[]>;
-  /** Ambil data terkini & susun PDF; null = tidak ada data. pelangganIds kosong = semua. */
-  buatPdf: (tglCetak: string, pelangganIds: string[]) => Promise<jsPDF | null>;
-  /** Filter boleh memilih lebih dari satu pelanggan. */
-  multiPelanggan?: boolean;
+  /** Ambil data terkini & susun PDF; null = tidak ada data. pelangganId kosong = semua. */
+  buatPdf: (tglCetak: string, pelangganId: string, detail: boolean) => Promise<jsPDF | null>;
 }
 
-export default function LaporanPiutang({ judul, muatOpsi, buatPdf, multiPelanggan }: LaporanPiutangProps) {
-  const [pelangganIds, setPelangganIds] = useState<string[]>([]);
+export default function LaporanPiutang({ judul, muatOpsi, buatPdf }: LaporanPiutangProps) {
+  const [pelangganId, setPelangganId] = useState('');
+  const [detail, setDetail] = useState(false);
   const [tglCetak, setTglCetak] = useState(todayStr());
 
   // Pilihan filter: semua pelanggan & cabang, termasuk yang tidak punya piutang.
@@ -270,7 +232,7 @@ export default function LaporanPiutang({ judul, muatOpsi, buatPdf, multiPelangga
     setError('');
     setEmpty(false);
     try {
-      const pdf = await buatPdf(tglCetak, pelangganIds);
+      const pdf = await buatPdf(tglCetak, pelangganId, detail);
       if (!pdf) {
         replacePdfUrl('');
         setEmpty(true);
@@ -282,7 +244,7 @@ export default function LaporanPiutang({ judul, muatOpsi, buatPdf, multiPelangga
     } finally {
       setLoading(false);
     }
-  }, [pelangganIds, tglCetak, buatPdf, replacePdfUrl]);
+  }, [pelangganId, tglCetak, detail, buatPdf, replacePdfUrl]);
 
   const inputCls =
     'w-full border border-gray-300 rounded px-3 py-2 text-sm focus:ring-2 focus:ring-blue-400 focus:outline-none';
@@ -298,9 +260,8 @@ export default function LaporanPiutang({ judul, muatOpsi, buatPdf, multiPelangga
             <label htmlFor="filter-pelanggan" className="block text-xs font-medium text-gray-600 mb-1">Pelanggan / Cabang</label>
             <PilihPelanggan
               opsi={opsiPelanggan}
-              value={pelangganIds}
-              onChange={setPelangganIds}
-              multi={multiPelanggan}
+              value={pelangganId}
+              onChange={setPelangganId}
               disabled={memuatOpsi}
             />
             <p className="mt-1 text-[11px] text-gray-400">Laporan hanya memuat yang masih punya piutang. Cabang bertanda [CAB].</p>
@@ -310,6 +271,14 @@ export default function LaporanPiutang({ judul, muatOpsi, buatPdf, multiPelangga
             <label className="block text-xs font-medium text-gray-600 mb-1">Tanggal Cetak</label>
             <input type="date" value={tglCetak} onChange={(e) => setTglCetak(e.target.value)} className={inputCls} />
           </div>
+
+          <label className="flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
+            <input type="checkbox" checked={detail} onChange={(e) => setDetail(e.target.checked)} className="mt-0.5" />
+            <span>
+              Detail Item
+              <span className="block text-[11px] text-gray-400">Tampilkan item penjualan yang masih piutang.</span>
+            </span>
+          </label>
         </div>
 
         <button

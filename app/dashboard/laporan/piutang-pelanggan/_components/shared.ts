@@ -1,23 +1,13 @@
 import type jsPDF from 'jspdf';
+import type { BarisPiutang } from '@/app/api/laporan/piutang-pelanggan/route';
+
+export type { BarisPiutang };
 
 // ─── Identitas perusahaan pada kop laporan ────────────────────────────────────
 export const PERUSAHAAN = {
   nama: 'Aba Bussines Centre',
   alamat: 'Graha Insan Kamil Sidoarjo Jawa Timur',
 };
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-export interface BarisPiutang {
-  _id: string;
-  sumber: 'pelanggan' | 'cabang';
-  kode: string;
-  nama: string;
-  alamat: string;
-  totPiutang: number;
-  totBayar: number;
-  totSisa: number;
-}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -32,7 +22,7 @@ export function fmtInputDate(s: string) {
   return `${d}/${m}/${y}`;
 }
 
-export async function ambilPiutang(params: { pelangganId?: string; semua?: '1' } = {}): Promise<BarisPiutang[]> {
+export async function ambilPiutang(params: { pelangganId?: string; semua?: '1'; detail?: '1' } = {}): Promise<BarisPiutang[]> {
   const res = await fetch(`/api/laporan/piutang-pelanggan?${new URLSearchParams(params)}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
