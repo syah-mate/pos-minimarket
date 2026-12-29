@@ -46,6 +46,7 @@ export async function POST(req: NextRequest) {
 
   await connectDB();
   const body = await req.json();
+  body.operator = auth.session.name;
   const { items = [], pelangganId, tanggal, totalKembaliUang = 0, totalPotongPiutang = 0, totalRtr = 0, ...rest } = body;
   const tanggalDate = tanggal ? new Date(tanggal) : new Date();
 

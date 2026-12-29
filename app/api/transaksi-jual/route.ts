@@ -109,21 +109,23 @@ export async function POST(req: NextRequest) {
 
   await connectDB();
   const body = await req.json();
+  body.operator = auth.session.name;
   // kasMutasi dihitung server, abaikan kiriman klien.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { items = [], pembayaran, grandTotal, pelangganId, tanggal, kasMutasi: _km, ...rest } = body;
   const tanggalDate = tanggal ? new Date(tanggal) : new Date();
 
   // Nominal bayar & kembalian dihitung ulang di server, bukan dipercaya dari klien.
-  const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar);
+  const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar, pelangganId);
   if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
   const { bayar, kembalian } = hasilBayar;
 
   return simpanTransaksiBaru(TransaksiJual, KODE_REF, tanggalDate, body, async (meta, session) => {
     const isKredit = pembayaran !== 'Cash';
-    const piutang = isKredit ? grandTotal : 0;
-    // Penjualan Cash → uang masuk ke kas yang dipilih.
-    const kasMutasi = !isKredit && rest.kasId && grandTotal > 0 ? grandTotal : 0;
+    const piutang = isKredit ? grandTotal - bayar : 0;
+    // Uang yang diterima (Cash penuh, atau sebagian pada kurang bayar) masuk ke kas.
+    const diterima = isKredit ? bayar : grandTotal;
+    const kasMutasi = rest.kasId && diterima > 0 ? diterima : 0;
 
     // Validate stock sebelum decrement. Kebutuhan dijumlah per barang dalam
     // satuan terkecil — satu barang bisa muncul di beberapa baris (PCS & DOS).
@@ -167,8 +169,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Update saldo piutang pelanggan/cabang jika Kredit
-    if (isKredit && pelangganId && grandTotal > 0) {
-      await ubahSaldoPiutang(pelangganId, grandTotal, session);
+    if (pelangganId && piutang > 0) {
+      await ubahSaldoPiutang(pelangganId, piutang, session);
     }
 
     return transaksi;

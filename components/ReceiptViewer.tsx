@@ -48,7 +48,7 @@ export default function ReceiptViewer({ data, loading, error, title = 'Struk', o
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
       // Ctrl+P bawaan akan mencetak halaman aplikasi; arahkan ke struk.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
         e.preventDefault();

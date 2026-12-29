@@ -34,6 +34,7 @@ export async function PUT(
     if (!existing) return NextResponse.json({ error: 'Tidak ditemukan' }, { status: 404 });
 
     const body = await req.json();
+    body.operator = existing.operator;
     const { tanggal, supplierId, kasId, items = [], totalBayar, operator, ...rest } = body;
     const tanggalDate = tanggal ? new Date(tanggal) : new Date();
 

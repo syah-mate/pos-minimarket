@@ -33,6 +33,7 @@ export async function PUT(
   if (!old) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   const body = await req.json();
+  delete body.operator; // operator tetap pembuat transaksi
   const { items = [], pelangganId, totalPotongPiutang = 0 } = body;
 
   // Revert stok lama

@@ -95,6 +95,7 @@ function buildOps(data: ReceiptData): Op[] {
   if (data.date) ops.push(field('Tanggal', data.date));
   if (data.cashier) ops.push(field(data.cashierLabel || 'Kasir', data.cashier));
   if (data.customer) ops.push(field(data.customerLabel || 'Pelanggan', data.customer));
+  if (data.totalDebt != null) ops.push(row('Saldo Hutang', num(data.totalDebt), { bold: true }));
   ops.push(hr);
 
   // ── Item
@@ -115,6 +116,7 @@ function buildOps(data: ReceiptData): Op[] {
   if (data.remaining || data.status) ops.push(gap(1.5));
   if (data.remaining) ops.push(row('Sisa Tagihan', num(data.remaining), { bold: true }));
   if (data.status) ops.push(row('Status', data.status));
+  if (data.note) ops.push(field('Ket', data.note));
   ops.push(hr);
 
   ops.push(text(data.footer || 'Terima kasih atas pembelian Anda', { align: 'center' }));

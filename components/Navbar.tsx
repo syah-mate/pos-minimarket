@@ -256,7 +256,6 @@ const TABS: NavTab[] = [
             icon: <IconJual />,
             subItems: [
               { label: 'Penjualan Toko',   href: '/dashboard/transaksi/jual/toko' },
-              { label: 'Penjualan Partai', href: '/dashboard/transaksi/jual/partai' },
               { label: 'Penjualan Cabang', href: '/dashboard/transaksi/jual/cabang' },
             ],
           },

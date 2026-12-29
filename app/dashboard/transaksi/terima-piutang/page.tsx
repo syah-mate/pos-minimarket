@@ -442,7 +442,6 @@ export default function TerimaPiutangPage() {
   const [kasNama, setKasNama] = useState('');
   const [kasSaldo, setKasSaldo] = useState(0);
   const [keterangan, setKeterangan] = useState('');
-  const [operator] = useState('admin');
 
   // Items
   const [items, setItems] = useState<ItemRow[]>([emptyRow()]);
@@ -610,7 +609,7 @@ export default function TerimaPiutangPage() {
       const body = {
         ...(isEdit ? {} : { idemKey: idemKeyRef.current }),
         refNo, tanggal, pelangganId, pelangganKode, pelangganNama, pelangganAlamat,
-        kasId, kasKode, kasNama, keterangan, operator,
+        kasId, kasKode, kasNama, keterangan,
         totalTerima,
         items: validItems.map(({ _key, noPiutangInput, ...r }) => r),
       };

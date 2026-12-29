@@ -45,29 +45,17 @@ const posisiKolom = (kolom: Kolom[], kiri: number) =>
 
 const COL_X = posisiKolom(KOLOM, MARGIN_L);
 
-// ── Mode detail: baris faktur & baris item, menjorok bertingkat dan diapit "***" ──
+// ── Mode detail: satu blok per pelanggan, satu baris per faktur ──
 
-const KOLOM_FAKTUR: Kolom[] = [
-  { label: 'TANGGAL', w: 20, align: 'left' },
-  { label: 'REF. PIUTANG', w: 24, align: 'left' },
-  { label: 'TGL JT TEMPO', w: 22, align: 'left', merah: true },
-  { label: 'SALES', w: 36, align: 'left' },
-  { label: 'PIUTANG', w: 27, align: 'right' },
-  { label: 'BAYAR', w: 22, align: 'right' },
-  { label: 'SISA', w: 24, align: 'right' },
+const KOLOM_DETAIL: Kolom[] = [
+  { label: 'NO. FAKTUR', w: 40, align: 'left' },
+  { label: 'TANGGAL', w: 30, align: 'left' },
+  { label: 'JATUH TEMPO', w: 30, align: 'left', merah: true },
+  { label: 'BELANJA', w: 30, align: 'right' },
+  { label: 'DIBAYAR', w: 30, align: 'right' },
+  { label: 'SISA', w: 30, align: 'right' },
 ];
-const FAKTUR_X = posisiKolom(KOLOM_FAKTUR, 20);
-
-const KOLOM_ITEM: Kolom[] = [
-  { label: 'KODE BARANG', w: 26, align: 'left' },
-  { label: 'NAMA BARANG', w: 60, align: 'left' },
-  { label: 'SATUAN', w: 18, align: 'left' },
-  { label: 'QTY', w: 21, align: 'right' },
-  { label: 'HARGA', w: 22, align: 'right' },
-  { label: 'TOTAL', w: 24, align: 'right' },
-];
-const ITEM_X = posisiKolom(KOLOM_ITEM, 24);
-const BINTANG_R = 195;
+const DETAIL_X = posisiKolom(KOLOM_DETAIL, MARGIN_L);
 
 const fmtTanggal = (iso: string) =>
   new Date(iso).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -80,7 +68,10 @@ function buildPdf(rows: BarisPiutang[], tglCetak: string, detail: boolean) {
     author: PERUSAHAAN.nama,
   });
 
-  const drawCells = (y: number, cells: string[], bold: boolean, kolom = KOLOM, xs = COL_X) => {
+  const kolom = detail ? KOLOM_DETAIL : KOLOM;
+  const xs = detail ? DETAIL_X : COL_X;
+
+  const drawCells = (y: number, cells: string[], bold: boolean) => {
     pdf.setFont('helvetica', bold ? 'bold' : 'normal');
     pdf.setFontSize(7);
     pdf.setTextColor(0, 0, 0);
@@ -103,13 +94,6 @@ function buildPdf(rows: BarisPiutang[], tglCetak: string, detail: boolean) {
         pdf.text(clip(pdf, text, c.w - 2), xs[i], y);
       }
     });
-  };
-
-  /** Baris faktur / item pada mode detail, diapit "***". */
-  const drawSub = (y: number, cells: string[], bold: boolean, kolom: Kolom[], xs: number[]) => {
-    drawCells(y, cells, bold, kolom, xs);
-    pdf.text('***', xs[0] - 1, y, { align: 'right' });
-    pdf.text('***', BINTANG_R, y);
   };
 
   let firstPage = true;
@@ -148,106 +132,124 @@ function buildPdf(rows: BarisPiutang[], tglCetak: string, detail: boolean) {
 
     pdf.setLineWidth(0.3);
     pdf.line(MARGIN_L, y - 3.5, MARGIN_R, y - 3.5);
-    drawCells(y, KOLOM.map((c) => c.label), true);
-    if (detail) {
-      y += ROW_H;
-      drawSub(y, KOLOM_FAKTUR.map((c) => c.label), true, KOLOM_FAKTUR, FAKTUR_X);
-      y += ROW_H;
-      drawSub(y, KOLOM_ITEM.map((c) => c.label), true, KOLOM_ITEM, ITEM_X);
-      pdf.line(MARGIN_L, y + 1.8, MARGIN_R, y + 1.8);
-      y += 0.8;
-    }
+    drawCells(y, kolom.map((c) => c.label), true);
+    pdf.line(MARGIN_L, y + 1.8, MARGIN_R, y + 1.8);
+    y += 0.8;
 
     firstPage = false;
     return y + 5.5;
   };
 
   let y = drawHeader();
-  const total = { piutang: 0, bayar: 0, sisa: 0 };
 
-  /** Faktur belum lunas milik satu pelanggan beserta item penjualannya. */
-  const drawDetail = (r: BarisPiutang) => {
-    if (!r.faktur?.length) {
-      // Mis. saldo awal hasil import: ada piutang, tetapi tidak ada fakturnya.
-      if (y > BOTTOM) y = drawHeader();
-      pdf.setFont('helvetica', 'italic');
-      pdf.setFontSize(7);
-      pdf.setTextColor(120, 120, 120);
-      pdf.text('Tidak ada faktur penjualan (saldo awal)', FAKTUR_X[0], y);
-      y += ROW_H;
-      return;
-    }
-
-    for (const f of r.faktur) {
-      // Baris faktur tidak boleh terpisah dari item pertamanya.
-      if (y + ROW_H > BOTTOM) y = drawHeader();
-      drawSub(
-        y,
-        [
-          fmtTanggal(f.tanggal),
-          f.refNo,
-          f.jatuhTempo ? fmtTanggal(f.jatuhTempo) : '',
-          f.sales || 'SALES UMUM',
-          fmtNum(f.piutang),
-          f.bayar ? fmtNum(f.bayar) : '',
-          fmtNum(f.sisa),
-        ],
-        false,
-        KOLOM_FAKTUR,
-        FAKTUR_X
-      );
-      y += ROW_H;
-      for (const it of f.items) {
-        if (y > BOTTOM) y = drawHeader();
-        drawSub(
-          y,
-          [it.kodeBarang, it.namaBarang, it.satuan, fmtNum(it.qty), fmtNum(it.harga), fmtNum(it.total)],
-          false,
-          KOLOM_ITEM,
-          ITEM_X
-        );
-        y += ROW_H;
-      }
-    }
+  /** Garis pemisah + baris total tebal. */
+  const drawTotal = (cells: string[]) => {
+    if (y > BOTTOM - 6) y = drawHeader();
+    y -= 1.5;
+    pdf.setLineWidth(0.3);
+    pdf.line(MARGIN_L, y, MARGIN_R, y);
+    y += 4.5;
+    drawCells(y, cells, true);
+    pdf.setLineWidth(0.5);
+    pdf.line(MARGIN_L, y + 1.8, MARGIN_R, y + 1.8);
   };
 
-  rows.forEach((r, i) => {
-    // Mode detail: baris pelanggan ikut pindah halaman bersama faktur pertamanya.
-    if (y + (detail ? ROW_H * 2 : 0) > BOTTOM) y = drawHeader();
-    total.piutang += r.totPiutang;
-    total.bayar += r.totBayar;
-    total.sisa += r.totSisa;
-    drawCells(
-      y,
-      [
-        String(i + 1),
-        r.kode,
-        namaTampil(r),
-        r.alamat,
-        fmtNum(r.totPiutang),
-        // Belum pernah membayar → dikosongkan, seperti laporan lama.
-        r.totBayar ? fmtNum(r.totBayar) : '',
-        fmtNum(r.totSisa),
-      ],
-      false
-    );
-    y += ROW_H;
-    if (detail) drawDetail(r);
-  });
+  const drawRingkas = () => {
+    const total = { piutang: 0, bayar: 0, sisa: 0 };
+    rows.forEach((r, i) => {
+      if (y > BOTTOM) y = drawHeader();
+      total.piutang += r.totPiutang;
+      total.bayar += r.totBayar;
+      total.sisa += r.totSisa;
+      drawCells(
+        y,
+        [
+          String(i + 1),
+          r.kode,
+          namaTampil(r),
+          r.alamat,
+          fmtNum(r.totPiutang),
+          // Belum pernah membayar → dikosongkan, seperti laporan lama.
+          r.totBayar ? fmtNum(r.totBayar) : '',
+          fmtNum(r.totSisa),
+        ],
+        false
+      );
+      y += ROW_H;
+    });
+    drawTotal(['', 'TOTAL', '', '', fmtNum(total.piutang), fmtNum(total.bayar), fmtNum(total.sisa)]);
+  };
 
-  // ── Baris TOTAL ──
-  if (y > BOTTOM - 6) y = drawHeader();
-  y -= 1.5;
-  pdf.setLineWidth(0.3);
-  pdf.line(MARGIN_L, y, MARGIN_R, y);
-  y += 4.5;
-  drawCells(
-    y,
-    ['', 'TOTAL', '', '', fmtNum(total.piutang), fmtNum(total.bayar), fmtNum(total.sisa)],
-    true
-  );
-  pdf.setLineWidth(0.5);
-  pdf.line(MARGIN_L, y + 1.8, MARGIN_R, y + 1.8);
+  const drawDetail = () => {
+    const total = { belanja: 0, sisa: 0 };
+
+    for (const r of rows) {
+      const faktur = r.faktur ?? [];
+      const sisaFaktur = faktur.reduce((sum, f) => sum + f.sisa, 0);
+      // Mis. saldo awal hasil import: ada piutang, tetapi tidak ada fakturnya.
+      const luarFaktur = r.totSisa - sisaFaktur;
+      const belanja = faktur.reduce((sum, f) => sum + f.belanja, 0) + luarFaktur;
+      total.belanja += belanja;
+      total.sisa += r.totSisa;
+
+      // Nama pelanggan tidak boleh tertinggal sendirian di dasar halaman.
+      if (y + ROW_H * 3 > BOTTOM) y = drawHeader();
+      pdf.setFillColor(235, 235, 235);
+      pdf.rect(MARGIN_L, y - 3.4, MARGIN_R - MARGIN_L, ROW_H, 'F');
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(8);
+      pdf.setTextColor(0, 0, 0);
+      pdf.text(clip(pdf, `${namaTampil(r)}  (${r.kode})`, 130), MARGIN_L + 1, y);
+      pdf.text(`SISA: ${fmtNum(r.totSisa)}`, MARGIN_R - 1, y, { align: 'right' });
+      y += ROW_H + 0.5;
+
+      for (const f of faktur) {
+        // Baris faktur tidak boleh terpisah dari item pertamanya.
+        if (y + ROW_H > BOTTOM) y = drawHeader();
+        drawCells(
+          y,
+          [
+            f.refNo,
+            fmtTanggal(f.tanggal),
+            f.jatuhTempo ? fmtTanggal(f.jatuhTempo) : '-',
+            fmtNum(f.belanja),
+            f.belanja > f.sisa ? fmtNum(f.belanja - f.sisa) : '-',
+            fmtNum(f.sisa),
+          ],
+          false
+        );
+        y += ROW_H - 1;
+
+        for (const it of f.items) {
+          if (y > BOTTOM) y = drawHeader();
+          // Di dalam loop: kop halaman baru mengganti font & warna.
+          pdf.setFont('helvetica', 'normal');
+          pdf.setTextColor(100, 100, 100);
+          // Total baris hanya ditulis bila berbeda dari qty x harga (ada diskon).
+          const diskon = it.total !== it.qty * it.harga ? ` = ${fmtNum(it.total)}` : '';
+          pdf.text(clip(pdf, it.namaBarang, 68), MARGIN_L + 6, y);
+          pdf.text(`${fmtNum(it.qty)} ${it.satuan} x ${fmtNum(it.harga)}${diskon}`, DETAIL_X[2], y);
+          y += ROW_H - 1.2;
+        }
+        y += 2;
+      }
+
+      if (luarFaktur !== 0) {
+        if (y > BOTTOM) y = drawHeader();
+        drawCells(y, ['Saldo tanpa faktur', '', '', fmtNum(luarFaktur), '-', fmtNum(luarFaktur)], false);
+        y += ROW_H;
+      }
+
+      if (y > BOTTOM) y = drawHeader();
+      drawCells(y, ['Subtotal', '', '', fmtNum(belanja), fmtNum(belanja - r.totSisa), fmtNum(r.totSisa)], true);
+      y += ROW_H + 2;
+    }
+
+    drawTotal(['TOTAL', '', '', fmtNum(total.belanja), fmtNum(total.belanja - total.sisa), fmtNum(total.sisa)]);
+  };
+
+  if (detail) drawDetail();
+  else drawRingkas();
 
   // ── Nomor halaman ──
   const totalHal = pdf.getNumberOfPages();

@@ -35,6 +35,7 @@ export async function PUT(
   if (!old) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   const body = await req.json();
+  delete body.operator; // operator tetap pembuat transaksi
   const { items = [], updateHargaJual, supplierId, pembayaran, grandTotal, kasId } = body;
 
   // Validasi bayar SEBELUM stok/hutang/kas lama di-revert.

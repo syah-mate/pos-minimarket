@@ -5,6 +5,7 @@ import { pickList } from '@/lib/apiList';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { usePembeliSearch, type PembeliOption } from '@/app/hooks/usePembeliSearch';
 import { buatIdemKey } from '@/lib/idemKey';
+import { useUserName } from '@/components/UserNameContext';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -287,7 +288,7 @@ export default function ReturnPenjualanPage() {
   const [kasId, setKasId] = useState('');
   const [kasKode, setKasKode] = useState('');
   const [kasNama, setKasNama] = useState('');
-  const [operator] = useState('admin');
+  const operator = useUserName();
 
   // Items
   const [items, setItems] = useState<ItemRow[]>([emptyRow()]);

@@ -25,6 +25,10 @@ export interface ReceiptData {
   change?: number;
   /** Sisa tagihan (piutang) — ditampilkan bila > 0. */
   remaining?: number;
+  /** Saldo hutang pelanggan (semua faktur) — hanya untuk pelanggan dari data master. */
+  totalDebt?: number;
+  /** Keterangan transaksi. */
+  note?: string;
   /** Status pembayaran, mis. "Lunas" / "Hutang". */
   status?: string;
   footer?: string;

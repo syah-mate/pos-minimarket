@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { pickList } from '@/lib/apiList';
 import { useDebouncedCallback } from '@/app/hooks/useDebouncedCallback';
 import { buatIdemKey } from '@/lib/idemKey';
+import { useUserName } from '@/components/UserNameContext';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -231,7 +232,7 @@ export default function ReturnPembelianPage() {
   const [harsat, setHarsat] = useState(0);
   const [rupiah, setRupiah] = useState(0);
   const [alasan, setAlasan] = useState('');
-  const [operator] = useState('admin');
+  const operator = useUserName();
 
   // Pickers
   const [showBarangPicker, setShowBarangPicker] = useState(false);

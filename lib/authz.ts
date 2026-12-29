@@ -79,7 +79,7 @@ export async function requireRole(
     }
   } catch {
     // If DB check fails (e.g. connection issue), allow through —
-    // session JWT is still valid and expires in 2h max.
+    // session JWT is still valid and expires on its own.
     // This is a graceful degradation.
   }
 

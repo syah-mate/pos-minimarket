@@ -65,6 +65,7 @@ export function buildReceiptHtml(data: ReceiptData): string {
   if (data.date) out.push(field('Tanggal', data.date));
   if (data.cashier) out.push(field(data.cashierLabel || 'Kasir', data.cashier));
   if (data.customer) out.push(field(data.customerLabel || 'Pelanggan', data.customer));
+  if (data.totalDebt != null) out.push(row('Saldo Hutang', num(data.totalDebt)));
   out.push(HR);
 
   // ── Item
@@ -88,6 +89,7 @@ export function buildReceiptHtml(data: ReceiptData): string {
   if (data.remaining || data.status) out.push('<div class="gap"></div>');
   if (data.remaining) out.push(row('Sisa Tagihan', num(data.remaining)));
   if (data.status) out.push(row('Status', data.status));
+  if (data.note) out.push(field('Ket', data.note));
   out.push(HR);
 
   out.push(center(data.footer || 'Terima kasih atas pembelian Anda'));

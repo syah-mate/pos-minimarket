@@ -42,7 +42,7 @@ export const KATEGORI_LIST = [
 
 export const SATUAN_LIST = [
   'PCS', 'BTL', 'POUCH', 'BJ', 'DOS', 'CRTN',
-  'KG', 'GR', 'LITER', 'ML', 'BOX', 'PCK', 'LUSIN', 'SLOP', 'PAK',
+  'KG', 'GR', 'LITER', 'ML', 'BOX', 'PCK', 'LUSIN', 'SLOP', 'PAK', 'SACHET',
 ];
 
 export const EMPTY_FORM: BarangInput = {

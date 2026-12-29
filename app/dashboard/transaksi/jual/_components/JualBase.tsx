@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback, Suspense } from 'react';
+import { Fragment, useEffect, useRef, useState, useCallback, Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import BarangModal, { BarangInput, EMPTY_FORM } from '@/components/BarangModal';
 import { usePembeliSearch, type PembeliOption } from '@/app/hooks/usePembeliSearch';
@@ -11,7 +11,7 @@ import PembayaranModal from '@/components/PembayaranModal';
 import SatuanPicker from '@/components/SatuanPicker';
 import { getSatuanList, type SatuanItem } from '@/lib/satuan';
 import type { ReceiptData } from '@/types/receipt';
-import { FiPrinter } from 'react-icons/fi';
+import { FiChevronDown, FiChevronRight, FiPrinter } from 'react-icons/fi';
 import { buatIdemKey } from '@/lib/idemKey';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -71,7 +71,7 @@ interface ItemRow {
   subtotal: number;
 }
 
-type PembayaranType = 'Cash' | '1 Minggu' | '2 Minggu' | '3 Minggu' | '4 Minggu' | 'Custom';
+type PembayaranType = 'Cash' | 'Kredit' | '1 Minggu' | '2 Minggu' | '3 Minggu' | '4 Minggu' | 'Custom';
 
 interface JualDoc {
   _id: string;
@@ -139,6 +139,15 @@ function PelangganPicker({ onSelect, onClose }: {
 
   useEffect(() => { inputRef.current?.focus(); searchNow(''); }, [searchNow]);
 
+  const [sorot, setSorot] = useState(0);
+
+  function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSorot(i => Math.min(i + 1, list.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSorot(i => Math.max(i - 1, 0)); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (!loading && list[sorot]) onSelect(list[sorot]); }
+    else if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div className="bg-white rounded shadow-xl w-175 max-h-[80vh] flex flex-col">
@@ -148,7 +157,8 @@ function PelangganPicker({ onSelect, onClose }: {
         </div>
         <div className="p-3 border-b">
           <input ref={inputRef} value={q}
-            onChange={e => { setQ(e.target.value); search(e.target.value); }}
+            onChange={e => { setQ(e.target.value); setSorot(0); search(e.target.value); }}
+            onKeyDown={handleKeyDown}
             placeholder="Cari nama / kode / alamat pelanggan atau cabang..."
             className="border rounded px-2 py-1 text-sm w-full" />
         </div>
@@ -163,7 +173,10 @@ function PelangganPicker({ onSelect, onClose }: {
               {loading && <tr><td colSpan={7} className="text-center py-6 text-gray-400">Memuat...</td></tr>}
               {!loading && list.map((p, i) => (
                 <tr key={p._id} onClick={() => onSelect(p)}
-                  className={`cursor-pointer hover:bg-green-100 ${i % 2 === 0 ? 'bg-white' : 'bg-green-50'}`}>
+                  ref={i === sorot ? el => el?.scrollIntoView({ block: 'nearest' }) : undefined}
+                  // Mouse & keyboard berbagi satu sorotan.
+                  onMouseMove={() => setSorot(i)}
+                  className={`cursor-pointer ${i === sorot ? 'bg-green-300' : i % 2 === 0 ? 'bg-white' : 'bg-green-50'}`}>
                   <td className={`px-2 py-1 border border-gray-200 font-semibold ${p.sumber === 'cabang' ? 'text-blue-700' : 'text-gray-600'}`}>
                     {p.sumber === 'cabang' ? 'CABANG' : 'PELANGGAN'}
                   </td>
@@ -525,7 +538,7 @@ function NumberCell({ value, onChange, onNavigate, bufferStr }: {
       onBlur={() => commitAndClose()}
       onKeyDown={e => {
         if (e.key === 'Enter') { commitAndClose(); return; }
-        if (e.key === 'Escape') { setEditing(false); return; }
+        if (e.key === 'Escape') { e.preventDefault(); setEditing(false); return; }
         // Arrow keys: commit value + close + let parent navigate
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
           e.preventDefault();
@@ -575,7 +588,8 @@ interface ReceiptSourceDoc {
   bayar?: number;
   kembalian?: number;
   piutang?: number;
-  lunasPiutang?: number;
+  keterangan?: string;
+  saldoPiutang?: number;
 }
 
 // Bangun data struk dari dokumen transaksi tersimpan (respons simpan atau
@@ -597,7 +611,8 @@ function receiptFromDoc(doc: ReceiptSourceDoc): ReceiptData {
 
   const isKredit = !!doc.pembayaran && doc.pembayaran !== 'Cash';
   const remaining = isKredit
-    ? Math.max(0, Math.round(Number(doc.piutang ?? total) - Number(doc.lunasPiutang || 0)))
+    // `piutang` sudah dikurangi setiap terima piutang.
+    ? Math.max(0, Math.round(Number(doc.piutang ?? total)))
     : 0;
 
   return {
@@ -614,9 +629,11 @@ function receiptFromDoc(doc: ReceiptSourceDoc): ReceiptData {
     tax: ppnAmt,
     total,
     // Bayar/Kembali hanya untuk transaksi Cash yang nominal bayarnya tercatat.
-    ...(!isKredit && Number(doc.bayar) > 0
-      ? { paid: Number(doc.bayar), change: Number(doc.kembalian || 0) }
+    ...(Number(doc.bayar) > 0
+      ? { paid: Number(doc.bayar), ...(isKredit ? {} : { change: Number(doc.kembalian || 0) }) }
       : {}),
+    totalDebt: doc.saldoPiutang,
+    note: doc.keterangan || undefined,
     remaining,
     status: remaining > 0 ? 'Hutang' : 'Lunas',
   };
@@ -649,6 +666,10 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const [pelangganKode, setPelangganKode] = useState('');
   const [pelangganNama, setPelangganNama] = useState('');
   const [pelangganAlamat, setPelangganAlamat] = useState('');
+  // Saldo piutang pelanggan terpilih. `piutangDiEdit` = bagian dari saldo itu yang
+  // berasal dari transaksi yang sedang diedit, supaya tidak terhitung dua kali.
+  const [saldoPiutang, setSaldoPiutang] = useState(0);
+  const [piutangDiEdit, setPiutangDiEdit] = useState({ pelangganId: '', jumlah: 0 });
   const [kasId, setKasId] = useState('');
   const [kasKode, setKasKode] = useState('');
   const [kasNama, setKasNama] = useState('');
@@ -667,6 +688,23 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const [bayarError, setBayarError] = useState('');
   const showBayarRef = useRef(showBayar);
   showBayarRef.current = showBayar;
+
+  // Baris daftar yang dibuka rincian itemnya. items undefined = masih dimuat.
+  const [rincian, setRincian] = useState<{ id: string; items?: ReceiptSourceDoc['items']; gagal?: boolean } | null>(null);
+
+  async function toggleRincian(id: string) {
+    if (rincian?.id === id) { setRincian(null); return; }
+    setRincian({ id });
+    // Abaikan hasil bila baris lain sudah dibuka selagi menunggu.
+    try {
+      const res = await fetch(`/api/transaksi-jual/${id}`);
+      if (!res.ok) throw new Error();
+      const doc = await res.json();
+      setRincian(prev => prev?.id === id ? { id, items: doc.items || [] } : prev);
+    } catch {
+      setRincian(prev => prev?.id === id ? { id, gagal: true } : prev);
+    }
+  }
 
   // Struk yang sedang ditampilkan di pratinjau (setelah simpan / dari daftar).
   const [receipt, setReceipt] = useState<{ data: ReceiptData | null; loading?: boolean; error?: string } | null>(null);
@@ -754,12 +792,12 @@ function JualBaseContent({ jenis }: JualBaseProps) {
 
   // Auto-focus/blur nama barang input
   useEffect(() => {
-    if (showForm && activeCol === 1) {
+    if (showForm && activeCol === 1 && !receipt) {
       setTimeout(() => namaInputRef.current?.focus(), 50);
-    } else if (activeCol !== 1) {
+    } else {
       namaInputRef.current?.blur();
     }
-  }, [showForm, activeRow, activeCol]);
+  }, [showForm, activeRow, activeCol, refNo, receipt]);
 
   // ── Fetch list ─────────────────────────────────────────────────────────────
 
@@ -777,6 +815,12 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   const afterDisc = subtotal - discAmount;
   const ppnAmount = afterDisc * (ppn / 100);
   const grandTotal = afterDisc + ppnAmount;
+
+  // 'Kredit' = penjualan cash yang kurang bayar, jadi tetap menerima uang saat simpan.
+  const terimaUang = pembayaran === 'Cash' || pembayaran === 'Kredit';
+
+  const piutangBelumBayar = saldoPiutang
+    - (piutangDiEdit.pelangganId === pelangganId ? piutangDiEdit.jumlah : 0);
 
   // ── Item helpers ───────────────────────────────────────────────────────────
 
@@ -902,6 +946,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     formBaruRef.current = { idemKey: buatIdemKey(), refNo: nr };
     setEditId(null); setRefNo(nr); setTanggal(today);
     setPelangganId(''); setPelangganKode(''); setPelangganNama(''); setPelangganAlamat('');
+    setSaldoPiutang(0); setPiutangDiEdit({ pelangganId: '', jumlah: 0 });
     setKasId(defaultKas?._id ?? ''); setKasKode(defaultKas?.kode ?? ''); setKasNama(defaultKas?.nama ?? '');
     setCabangId(''); setCabangKode(''); setCabangNama('');
     setSpg(''); setPembayaran('Cash'); setTempoHari(0); setKeterangan('');
@@ -918,6 +963,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setEditId(id); setRefNo(doc.refNo); setTanggal(toDateInput(doc.tanggal));
     setPelangganId(doc.pelangganId || ''); setPelangganKode(doc.pelangganKode || '');
     setPelangganNama(doc.pelangganNama || ''); setPelangganAlamat(doc.pelangganAlamat || '');
+    setSaldoPiutang(doc.saldoPiutang || 0);
+    setPiutangDiEdit({ pelangganId: doc.pelangganId || '', jumlah: doc.piutang || 0 });
     setKasId(doc.kasId || ''); setKasKode(doc.kasKode || ''); setKasNama(doc.kasNama || '');
     setCabangId(doc.cabangId || ''); setCabangKode(doc.cabangKode || ''); setCabangNama(doc.cabangNama || '');
     setSpg(doc.spg || ''); setPembayaran((doc.pembayaran as PembayaranType) || 'Cash');
@@ -937,6 +984,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
   function handleSelectPelanggan(p: PembeliOption) {
     setPelangganId(p._id); setPelangganKode(p.kode);
     setPelangganNama(p.nama); setPelangganAlamat(p.alamat);
+    setSaldoPiutang(p.saldoPiutang || 0);
     setShowPelangganPicker(false);
   }
 
@@ -989,7 +1037,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setError('');
     const validItems = items.filter(r => r.barangId && r.qty > 0);
     if (validItems.length === 0) { setError('Minimal 1 item barang harus diisi.'); return; }
-    if (pembayaran === 'Cash' && !kasId) { setError('Pilih kas penerimaan untuk pembayaran Cash.'); return; }
+    if (terimaUang && !kasId) { setError('Pilih kas penerimaan untuk pembayaran Cash.'); return; }
     setBayarError('');
     setShowBayar(true);
   }
@@ -1005,6 +1053,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         : pembayaran === '4 Minggu' ? 28
         : pembayaran === 'Custom'   ? tempoHari
         : 0;
+      const caraBayar: PembayaranType = !terimaUang ? pembayaran
+        : bayar < Math.round(grandTotal) ? 'Kredit' : 'Cash';
       const jatuhTempo = pembayaran !== 'Cash' && resolvedTempoHari > 0
         ? (() => { const d = new Date(tanggal); d.setDate(d.getDate() + resolvedTempoHari); return d.toISOString(); })()
         : null;
@@ -1015,12 +1065,11 @@ function JualBaseContent({ jenis }: JualBaseProps) {
           refNoManual: refNo.trim() !== '' && refNo.trim() !== formBaruRef.current.refNo,
         }),
         refNo, tanggal, jenis, pelangganId, pelangganKode, pelangganNama, pelangganAlamat,
-        kasId, kasKode, kasNama, spg, pembayaran, tempoHari: resolvedTempoHari, jatuhTempo, keterangan,
+        kasId, kasKode, kasNama, spg, pembayaran: caraBayar, tempoHari: resolvedTempoHari, jatuhTempo, keterangan,
         cabangId, cabangKode, cabangNama,
         disc, ppn, subtotal, grandTotal, cetakNota: cetak,
         bayar, kembalian,
         items: validItems.map(({ _key, ...r }) => r),
-        operator: 'admin',
       };
       const url = isEdit ? `/api/transaksi-jual/${editId}` : '/api/transaksi-jual';
       const res = await fetch(url, {
@@ -1034,15 +1083,16 @@ function JualBaseContent({ jenis }: JualBaseProps) {
 
       setShowBayar(false);
       // Tampilkan pratinjau kuitansi 80mm; cetak lewat tombol Cetak.
-      if (cetak) setReceipt({ data: receiptFromDoc(data) });
+      if (cetak) openReceiptDetail(data._id);
 
-      setShowForm(false);
-      setEditId(null);
       if (isEdit) {
+        setShowForm(false);
+        setEditId(null);
         transaksi.refresh();
       } else {
         setSearchQ('');
         transaksi.searchNow('');
+        await openNewForm();
       }
     } catch (e) {
       setBayarError((e as Error).message || 'Gagal menyimpan.');
@@ -1064,6 +1114,12 @@ function JualBaseContent({ jenis }: JualBaseProps) {
       setReceipt({ data: null, error: (e as Error).message });
     }
   }
+
+  // Popup di atas form: selagi terbuka, shortcut form tidak boleh jalan.
+  // (SatuanPicker tidak termasuk; ia menahan tombolnya sendiri dan meneruskan F8.)
+  const popupTerbukaRef = useRef(false);
+  popupTerbukaRef.current = showPelangganPicker || showKasPicker || showKaryawanPicker
+    || showCabangPicker || showBarangPicker || showAddBarangModal || !!receipt;
 
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
@@ -1089,12 +1145,37 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     function handleKeyDown(e: KeyboardEvent) {
       // Popup pembayaran terbuka → popup yang menangani keyboard.
       if (showBayarRef.current) return;
+      // Esc yang sudah dipakai popup / sel angka jangan ikut membatalkan form.
+      if (e.key === 'Escape' && e.defaultPrevented) return;
+      if (popupTerbukaRef.current) {
+        if (e.key === 'Escape') {
+          setShowKasPicker(false);
+          setShowKaryawanPicker(false);
+          setShowCabangPicker(false);
+          setShowPelangganPicker(false);
+        }
+        return;
+      }
+      // Escape → batal. Sebelum guard input karena fokus hampir selalu di input barang.
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        const adaItem = itemsRef.current.some(r => r.barangId);
+        if (adaItem && !confirm('Batalkan transaksi ini?')) return;
+        setShowForm(false);
+        setEditId(null);
+        return;
+      }
       // F8 → Save. F12 → buka picker Kas. Dicek sebelum guard input agar tetap
       // jalan walau fokus sedang berada di input scan barcode / kolom lain.
       if (e.key === 'F8') {
         e.preventDefault();
         if (savingRef.current) return;
         handleSaveRef.current();
+        return;
+      }
+      if (e.key === 'F10') {
+        e.preventDefault();
+        setShowPelangganPicker(true);
         return;
       }
       if (e.key === 'F12') {
@@ -1193,14 +1274,6 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         });
         return;
       }
-
-      // Escape → Close form
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setShowForm(false);
-        setEditId(null);
-        return;
-      }
     }
 
     window.addEventListener('keydown', handleKeyDown);
@@ -1251,7 +1324,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
               <tbody>
                 {transaksi.loading && transaksi.list.length === 0 && <tr><td colSpan={listCols.length + 1} className="text-center py-10 text-gray-400">Memuat...</td></tr>}
                 {transaksi.list.map((t, i) => (
-                  <tr key={t._id}
+                  <Fragment key={t._id}>
+                  <tr
                     onClick={() => setSelectedId(t._id === selectedId ? null : t._id)}
                     onDoubleClick={() => openEditForm(t._id)}
                     className={`cursor-pointer border-b border-gray-100 hover:bg-green-50 ${selectedId === t._id ? 'bg-green-200' : i % 2 === 0 ? 'bg-white' : 'bg-green-50/40'}`}>
@@ -1261,7 +1335,19 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                     </td>
                     <td className="px-2 py-1 border-r border-gray-200">{t.pelangganNama}</td>
                     <td className="px-2 py-1 border-r border-gray-200">{t.operator}</td>
-                    <td className="px-2 py-1 border-r border-gray-200 text-right">{fmt(t.grandTotal)}</td>
+                    <td className="px-2 py-1 border-r border-gray-200 text-right">
+                      <button
+                        onClick={e => { e.stopPropagation(); toggleRincian(t._id); }}
+                        onDoubleClick={e => e.stopPropagation()}
+                        aria-expanded={rincian?.id === t._id}
+                        title="Lihat rincian item"
+                        className="flex w-full items-center justify-end gap-1 hover:underline">
+                        {rincian?.id === t._id
+                          ? <FiChevronDown aria-hidden="true" className="h-3 w-3" />
+                          : <FiChevronRight aria-hidden="true" className="h-3 w-3" />}
+                        {fmt(t.grandTotal)}
+                      </button>
+                    </td>
                     <td className="px-2 py-1 border-r border-gray-200 whitespace-nowrap">
                       {t.pembayaran === 'Cash'
                         ? <span className="text-green-700 font-semibold">Cash</span>
@@ -1277,6 +1363,39 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                       </button>
                     </td>
                   </tr>
+                  {rincian?.id === t._id && (
+                    <tr className="bg-yellow-50 border-b border-gray-200">
+                      <td colSpan={listCols.length + 1} className="px-6 py-2">
+                        {rincian.gagal ? (
+                          <span className="text-red-600">Gagal memuat rincian. Tutup lalu buka lagi.</span>
+                        ) : !rincian.items ? 'Memuat...' : (
+                          <table className="w-full max-w-3xl">
+                            <thead>
+                              <tr className="text-gray-500">
+                                <th className="text-left font-semibold">NAMA BARANG</th>
+                                <th className="text-left font-semibold w-20">SATUAN</th>
+                                <th className="text-right font-semibold w-16">QTY</th>
+                                <th className="text-right font-semibold w-28">HARGA</th>
+                                <th className="text-right font-semibold w-28">SUBTOTAL</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {rincian.items.map((it, n) => (
+                                <tr key={n}>
+                                  <td>{it.namaBarang}</td>
+                                  <td>{it.satuan}</td>
+                                  <td className="text-right">{it.qty}</td>
+                                  <td className="text-right">{fmt(it.harga)}</td>
+                                  <td className="text-right">{fmt(it.subtotal)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
                 {!transaksi.loading && transaksi.list.length === 0 && (
                   <tr><td colSpan={listCols.length + 1} className="text-center py-16 text-gray-400 italic">&lt;No data to display&gt;</td></tr>
@@ -1347,7 +1466,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
               </div>
               {/* PELANGGAN */}
               <div className="flex items-center gap-1">
-                <span className="text-xs font-semibold w-36 shrink-0">KODE | NAMA PELANGGAN</span>
+                <span className="text-xs font-semibold w-36 shrink-0">PELANGGAN [F10]</span>
                 <input value={pelangganKode} readOnly placeholder="Kode..." onClick={() => setShowPelangganPicker(true)}
                   onKeyDown={e => { if (e.key === 'Enter') setShowPelangganPicker(true); }}
                   className="border bg-white px-1 py-0.5 text-xs w-20 cursor-pointer" />
@@ -1376,6 +1495,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                 <select value={pembayaran} onChange={e => { setPembayaran(e.target.value as PembayaranType); setTempoHari(0); }}
                   className="border bg-white px-1 py-0.5 text-xs">
                   <option value="Cash">Cash</option>
+                  {pembayaran === 'Kredit' && <option value="Kredit">Kredit (kurang bayar)</option>}
                   <option value="1 Minggu">1 Minggu</option>
                   <option value="2 Minggu">2 Minggu</option>
                   <option value="3 Minggu">3 Minggu</option>
@@ -1391,7 +1511,7 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                     <span className="text-xs text-gray-500">hari</span>
                   </>
                 )}
-                {pembayaran !== 'Cash' && (() => {
+                {!terimaUang && (() => {
                   const days = pembayaran === '1 Minggu' ? 7 : pembayaran === '2 Minggu' ? 14
                     : pembayaran === '3 Minggu' ? 21 : pembayaran === '4 Minggu' ? 28 : tempoHari;
                   if (!days || !tanggal) return null;
@@ -1613,6 +1733,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                 <span>|</span>
                 <span>F8: SIMPAN</span>
                 <span>|</span>
+                <span>F10: Pelanggan</span>
+                <span>|</span>
                 <span>ESC: Batal</span>
               </div>
               <input value={keterangan} onChange={e => setKeterangan(e.target.value)}
@@ -1643,6 +1765,18 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                 <span className="text-xs w-24 text-right font-bold">GRANDTOTAL</span>
                 <input readOnly value={fmt(grandTotal)} className="border bg-green-900 text-white text-right text-xs px-1 py-0.5 w-36 font-bold rounded" />
               </div>
+              {pelangganId && (
+                <>
+                  <div className="flex items-center gap-2 justify-end">
+                    <span className="text-xs text-right font-bold">PIUTANG BLM BAYAR</span>
+                    <input readOnly value={fmt(piutangBelumBayar)} className="border bg-green-700 text-white text-right text-xs px-1 py-0.5 w-36 font-bold rounded" />
+                  </div>
+                  <div className="flex items-center gap-2 justify-end">
+                    <span className="text-xs text-right font-bold">TOTAL SEMUA</span>
+                    <input readOnly value={fmt(grandTotal)} className="border bg-green-700 text-white text-right text-xs px-1 py-0.5 w-36 font-bold rounded" />
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -1693,7 +1827,8 @@ function JualBaseContent({ jenis }: JualBaseProps) {
         <PembayaranModal
           jenisLabel="PENJUALAN"
           total={grandTotal}
-          isCash={pembayaran === 'Cash'}
+          isCash={terimaUang}
+          piutangAtasNama={pelangganId ? pelangganNama : undefined}
           pembayaranLabel={pembayaran === 'Custom' ? `Tempo ${tempoHari} hari` : `Tempo ${pembayaran}`}
           initialBayar={bayarAwal}
           defaultCetak={cetakNota}

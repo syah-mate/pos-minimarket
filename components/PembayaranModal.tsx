@@ -10,7 +10,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
  * Pembayaran tempo tidak menerima uang saat transaksi, jadi input bayar
  * disembunyikan dan bayar/kembalian dikirim 0.
  *
- * Keyboard: Enter = tombol utama (mengikuti `defaultCetak`), Esc = batal.
+ * Keyboard: Enter / F8 = tombol utama (mengikuti `defaultCetak`), F9 = tombol
+ * simpan satunya, F4 = catat kekurangan sebagai piutang, Esc = batal.
  * Event keyboard tidak diteruskan ke halaman, supaya F8/Enter di sini tidak
  * memicu shortcut form di belakangnya.
  */
@@ -43,6 +44,8 @@ export interface PembayaranModalProps {
   defaultCetak?: boolean;
   saving?: boolean;
   error?: string;
+  /** Diisi (nama pelanggan) bila kekurangan bayar boleh dicatat sebagai piutang. */
+  piutangAtasNama?: string;
   onConfirm: (bayar: number, kembalian: number, cetak: boolean) => void;
   onClose: () => void;
 }
@@ -56,6 +59,7 @@ export default function PembayaranModal({
   defaultCetak = true,
   saving = false,
   error,
+  piutangAtasNama,
   onConfirm,
   onClose,
 }: PembayaranModalProps) {
@@ -69,9 +73,16 @@ export default function PembayaranModal({
     else tombolRef.current?.focus();
   }, [isCash]);
 
+  // Setelah gagal simpan, kembalikan fokus supaya shortcut tetap jalan.
+  useEffect(() => {
+    if (error) inputRef.current?.select();
+  }, [error]);
+
   const kembalian = isCash ? bayar - totalBulat : 0;
   const kurang = isCash && bayar < totalBulat;
-  const bisaSimpan = !saving && !kurang;
+  // Edit transaksi kurang bayar: centangnya sudah aktif seperti saat disimpan.
+  const [catatPiutang, setCatatPiutang] = useState(initialBayar > 0 && initialBayar < totalBulat);
+  const bisaSimpan = !saving && (!kurang || (!!piutangAtasNama && catatPiutang));
   const saran = useMemo(() => saranNominal(totalBulat), [totalBulat]);
 
   function konfirmasi(cetak: boolean) {
@@ -93,14 +104,23 @@ export default function PembayaranModal({
       if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'BUTTON') return;
       e.preventDefault();
       konfirmasi(defaultCetak);
+    } else if (e.key === 'F9') {
+      e.preventDefault();
+      konfirmasi(!defaultCetak);
+    } else if (e.key === 'F4' && piutangAtasNama) {
+      e.preventDefault();
+      setCatatPiutang((v) => !v);
     }
   }
 
   return (
     <div
-      className="fixed inset-0 z-60 flex items-center justify-center bg-black/50"
+      className="fixed inset-0 z-60 flex items-center justify-center bg-black/50 outline-none"
       onKeyDown={handleKeyDown}
+      // Klik area kosong tidak boleh memindahkan fokus keluar dari popup.
+      tabIndex={-1}
       role="dialog"
+      aria-label={`Pembayaran ${jenisLabel}`}
       aria-modal="true"
     >
       <div className="bg-white rounded-lg shadow-2xl w-full max-w-md overflow-hidden">
@@ -155,11 +175,22 @@ export default function PembayaranModal({
 
               <div className={`rounded px-3 py-2 ${kurang ? 'bg-red-50' : 'bg-green-50'}`}>
                 <p className={`text-xs font-semibold ${kurang ? 'text-red-600' : 'text-gray-500'}`}>
-                  {kurang ? 'KURANG BAYAR' : 'KEMBALIAN'}
+                  {!kurang ? 'KEMBALIAN' : piutangAtasNama && catatPiutang ? 'MASUK PIUTANG' : 'KURANG BAYAR'}
                 </p>
                 <p className={`text-3xl font-bold text-right ${kurang ? 'text-red-600' : 'text-green-800'}`}>
                   Rp {fmt(Math.abs(kembalian))}
                 </p>
+                {kurang && piutangAtasNama && (
+                  <label className="flex items-center gap-2 mt-1 text-xs font-semibold text-gray-700 cursor-pointer">
+                    <input type="checkbox" checked={catatPiutang} onChange={(e) => setCatatPiutang(e.target.checked)} />
+                    Catat kekurangan sebagai piutang {piutangAtasNama} (F4)
+                  </label>
+                )}
+                {kurang && !piutangAtasNama && jenisLabel === 'PENJUALAN' && (
+                  <p className="mt-1 text-xs text-red-700">
+                    Untuk dicatat sebagai piutang, tutup (Esc) lalu pilih pelanggan (F10).
+                  </p>
+                )}
               </div>
             </>
           ) : (
@@ -185,7 +216,7 @@ export default function PembayaranModal({
                   : 'bg-green-700 hover:bg-green-800 text-white'
               }`}
             >
-              {saving ? 'Menyimpan...' : 'Simpan'}
+              {saving ? 'Menyimpan...' : `Simpan (${defaultCetak ? 'F9' : 'Enter'})`}
             </button>
             <button
               ref={defaultCetak ? tombolRef : undefined}
@@ -198,12 +229,17 @@ export default function PembayaranModal({
                   : 'border border-green-700 text-green-800 hover:bg-green-50'
               }`}
             >
-              {saving ? 'Menyimpan...' : 'Simpan & Cetak Kuitansi'}
+              {saving ? 'Menyimpan...' : `Simpan & Cetak (${defaultCetak ? 'Enter' : 'F9'})`}
             </button>
           </div>
-          <p className="text-[11px] text-gray-400 text-center">
-            Enter = {defaultCetak ? 'Simpan & Cetak Kuitansi' : 'Simpan'} · Esc = batal
-          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={saving}
+            className="w-full rounded border border-gray-300 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
+            Batal (Esc)
+          </button>
         </div>
       </div>
     </div>

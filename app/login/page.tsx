@@ -1,14 +1,11 @@
 'use client';
 
-import { useState } from 'react';
-
-interface LoginState {
-  message?: string;
-  success?: boolean;
-}
+import { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 
 function LoginForm() {
   const redirect = '/dashboard';
+  const sessionExpired = useSearchParams().has('expired');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -82,12 +79,12 @@ function LoginForm() {
 
           <form onSubmit={handleSubmit} className="space-y-5">
             {/* Error Alert */}
-            {error && (
+            {(error || sessionExpired) && (
               <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
                 <svg className="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 20 20">
                   <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
                 </svg>
-                {error}
+                {error || 'Sesi Anda sudah habis. Silakan login ulang.'}
               </div>
             )}
 
@@ -192,5 +189,9 @@ function LoginForm() {
 }
 
 export default function LoginPage() {
-  return <LoginForm />;
+  return (
+    <Suspense>
+      <LoginForm />
+    </Suspense>
+  );
 }

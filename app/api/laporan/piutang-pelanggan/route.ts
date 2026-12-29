@@ -6,7 +6,6 @@ import Cabang from "@/models/Cabang";
 import TerimaPiutang from "@/models/TerimaPiutang";
 import TransaksiJual, { type IItemJual } from "@/models/TransaksiJual";
 import ReturnPenjualan from "@/models/ReturnPenjualan";
-import Barang from "@/models/Barang";
 import { requireRole } from "@/lib/authz";
 
 /**
@@ -19,13 +18,12 @@ import { requireRole } from "@/lib/authz";
  * - TOT. PIUTANG = SISA + BAYAR, supaya PIUTANG - BAYAR = SISA selalu cocok.
  *
  * Query:
- * - pelangganId (id pelanggan atau cabang) — kosong = semua.
+ * - pelangganId (id pelanggan atau cabang, boleh beberapa dipisah koma) — kosong = semua.
  * - semua=1 — sertakan juga yang tidak punya piutang (untuk pilihan filter).
  * - detail=1 — sertakan faktur yang belum lunas beserta item penjualannya.
  */
 
 export interface ItemFakturPiutang {
-  kodeBarang: string;
   namaBarang: string;
   satuan: string;
   qty: number;
@@ -38,11 +36,8 @@ export interface FakturPiutang {
   refNo: string;
   tanggal: string;
   jatuhTempo: string | null;
-  /** SPG pada faktur; kosong = tanpa sales. */
-  sales: string;
-  /** sisa + bayar, sama dengan cara hitung TOT. PIUTANG. */
-  piutang: number;
-  bayar: number;
+  /** Nilai faktur (grand total). `belanja - sisa` = uang muka + cicilan + retur. */
+  belanja: number;
   /** Sisa piutang faktur, sudah dikurangi return potong piutang. */
   sisa: number;
   items: ItemFakturPiutang[];
@@ -67,9 +62,8 @@ interface FakturDb {
   tanggal: Date;
   jatuhTempo: Date | null;
   pelangganId: string;
-  spg: string;
+  grandTotal: number;
   piutang: number;
-  lunasPiutang: number;
   items: IItemJual[];
 }
 
@@ -86,43 +80,32 @@ async function ambilFaktur(pembeliIds: string[]): Promise<Map<string, FakturPiut
     pembayaran: { $ne: "Cash" },
     piutang: { $gt: 0 },
   })
-    .select("refNo tanggal jatuhTempo pelangganId spg piutang lunasPiutang items")
+    .select("refNo tanggal jatuhTempo pelangganId grandTotal piutang items")
     .sort({ tanggal: 1, refNo: 1 })
     .lean<FakturDb[]>();
 
   const fakturIds = fakturDb.map((f) => String(f._id));
-  const barangIds = [...new Set(fakturDb.flatMap((f) => f.items.map((it) => it.barangId)))]
-    .filter((id) => isValidObjectId(id));
-  const [potongan, barang] = await Promise.all([
-    ReturnPenjualan.aggregate<{ _id: string; total: number }>([
-      { $match: { "items.fakturId": { $in: fakturIds } } },
-      { $unwind: "$items" },
-      { $match: { "items.fakturId": { $in: fakturIds }, "items.tipe": "potong_piutang" } },
-      { $group: { _id: "$items.fakturId", total: { $sum: "$items.subtotal" } } },
-    ]),
-    // Item faktur tidak menyimpan kode, jadi diambil dari master barang.
-    Barang.find({ _id: { $in: barangIds } }).select("_id kode").lean(),
+  const potongan = await ReturnPenjualan.aggregate<{ _id: string; total: number }>([
+    { $match: { "items.fakturId": { $in: fakturIds } } },
+    { $unwind: "$items" },
+    { $match: { "items.fakturId": { $in: fakturIds }, "items.tipe": "potong_piutang" } },
+    { $group: { _id: "$items.fakturId", total: { $sum: "$items.subtotal" } } },
   ]);
   const potonganById = new Map(potongan.map((p) => [p._id, p.total || 0]));
-  const kodeById = new Map(barang.map((b) => [String(b._id), b.kode]));
 
   for (const f of fakturDb) {
     const sisa = f.piutang - (potonganById.get(String(f._id)) ?? 0);
     if (sisa <= 0) continue;
-    const bayar = f.lunasPiutang || 0;
     const daftar = hasil.get(f.pelangganId) ?? [];
     daftar.push({
       refNo: f.refNo,
       tanggal: f.tanggal.toISOString(),
       jatuhTempo: f.jatuhTempo ? f.jatuhTempo.toISOString() : null,
-      sales: f.spg || "",
-      piutang: sisa + bayar,
-      bayar,
+      belanja: f.grandTotal,
       sisa,
       items: f.items
         .filter((it) => it.namaBarang)
         .map((it) => ({
-          kodeBarang: kodeById.get(it.barangId) ?? "",
           namaBarang: it.namaBarang,
           satuan: it.satuan || "",
           qty: it.qty || 0,
@@ -142,7 +125,8 @@ export async function GET(request: NextRequest) {
   try {
     await connectDB();
     const pelangganId = (request.nextUrl.searchParams.get("pelangganId") ?? "").trim();
-    if (pelangganId && !isValidObjectId(pelangganId)) {
+    const idDipilih = pelangganId ? pelangganId.split(",") : [];
+    if (!idDipilih.every((id) => isValidObjectId(id))) {
       return NextResponse.json({ message: "pelangganId tidak valid" }, { status: 400 });
     }
 
@@ -150,7 +134,7 @@ export async function GET(request: NextRequest) {
     const detail = request.nextUrl.searchParams.get("detail") === "1";
     const filter = {
       ...(semua ? {} : { saldoPiutang: { $gt: 0 } }),
-      ...(pelangganId ? { _id: pelangganId } : {}),
+      ...(idDipilih.length ? { _id: { $in: idDipilih } } : {}),
     };
     const [pelanggan, cabang] = await Promise.all([
       Pelanggan.find(filter).select("_id kode nama alamat saldoPiutang").lean(),

@@ -1054,7 +1054,6 @@ export default function BeliPage() {
           expired: r.expired ? new Date(r.expired) : null,
         })),
         cetakBarcode, updateHargaJual,
-        operator: 'admin',
       };
       const url = isEdit ? `/api/transaksi-beli/${editId}` : '/api/transaksi-beli';
       const method = isEdit ? 'PUT' : 'POST';

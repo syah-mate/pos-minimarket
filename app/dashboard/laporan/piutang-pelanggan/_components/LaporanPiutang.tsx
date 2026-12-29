@@ -4,8 +4,6 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import type jsPDF from 'jspdf';
 import { namaTampil, type BarisPiutang } from './shared';
 
-const SEMUA = '__semua__';
-
 function todayStr() {
   const d = new Date();
   const p = (v: number) => String(v).padStart(2, '0');
@@ -17,8 +15,8 @@ function todayStr() {
 interface PilihPelangganProps {
   opsi: BarisPiutang[];
   /** Id yang dipilih; kosong = semua. */
-  value: string;
-  onChange: (id: string) => void;
+  value: string[];
+  onChange: (ids: string[]) => void;
   disabled?: boolean;
 }
 
@@ -34,25 +32,25 @@ function PilihPelanggan({ opsi, value, onChange, disabled }: PilihPelangganProps
     label: `${p.kode} — ${namaTampil(p)}`,
     adaPiutang: p.totSisa > 0,
   }));
-  const daftar = [{ id: SEMUA, label: 'Semua Pelanggan & Cabang', adaPiutang: true }, ...opsiPembeli];
   const kata = (ketik ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  const hasil = kata.length
-    ? daftar.filter((o) => o.id !== SEMUA && kata.every((k) => o.label.toLowerCase().includes(k)))
-    : daftar;
-  const labelTerpilih = opsiPembeli.find((o) => o.id === value)?.label ?? '';
+  const hasil = opsiPembeli.filter((o) => kata.every((k) => o.label.toLowerCase().includes(k)));
+  const terpilih = opsiPembeli.filter((o) => value.includes(o.id));
 
   const bukaDaftar = () => {
     if (buka || disabled) return;
-    setSorot(Math.max(0, daftar.findIndex((o) => o.id === value)));
+    setSorot(0);
     setBuka(true);
   };
   const tutup = () => {
     setBuka(false);
     setKetik(null);
   };
+  // Daftar tetap terbuka supaya bisa memilih beberapa sekaligus.
   const pilih = (id: string) => {
-    onChange(id === SEMUA ? '' : id);
-    tutup();
+    onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
+    setKetik(null);
+    // Daftar kembali utuh; sorotan tetap di pelanggan yang barusan dipilih.
+    setSorot(opsiPembeli.findIndex((o) => o.id === id));
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -96,33 +94,31 @@ function PilihPelanggan({ opsi, value, onChange, disabled }: PilihPelangganProps
             aria-activedescendant={buka && hasil[sorot] ? `opsi-pelanggan-${hasil[sorot].id}` : undefined}
             autoComplete="off"
             disabled={disabled}
-            value={ketik ?? labelTerpilih}
-            placeholder={buka ? 'Ketik nama atau kode...' : 'Semua Pelanggan & Cabang'}
-            onFocus={(e) => {
-              e.target.select();
-              bukaDaftar();
-            }}
+            value={ketik ?? ''}
+            placeholder={
+              buka ? 'Ketik nama atau kode...'
+                : value.length ? `${value.length} dipilih` : 'Semua Pelanggan & Cabang'
+            }
+            onFocus={bukaDaftar}
             onBlur={tutup}
             onChange={(e) => {
               setKetik(e.target.value);
               setSorot(0);
               setBuka(true);
-              // Input dikosongkan = kembali ke semua pelanggan.
-              if (!e.target.value) onChange('');
             }}
             onKeyDown={handleKeyDown}
             className={`flex-1 min-w-16 px-1 py-0.5 bg-transparent outline-none ${buka ? '' : 'placeholder:text-gray-800'}`}
           />
         </div>
 
-        {value && (
+        {value.length > 0 && (
           <button
             type="button"
             tabIndex={-1}
             disabled={disabled}
             onClick={(e) => {
               e.stopPropagation();
-              onChange('');
+              onChange([]);
               setKetik(null);
               setSorot(0);
             }}
@@ -156,12 +152,13 @@ function PilihPelanggan({ opsi, value, onChange, disabled }: PilihPelangganProps
         <ul
           id="daftar-pelanggan"
           role="listbox"
+          aria-multiselectable="true"
           // Cegah input kehilangan fokus saat daftar diklik atau digulir.
           onMouseDown={(e) => e.preventDefault()}
           className="absolute z-20 mt-1 w-full max-h-60 overflow-y-auto bg-white border border-gray-200 rounded shadow-lg text-sm py-1"
         >
           {hasil.map((o, i) => {
-            const aktif = o.id === (value || SEMUA);
+            const aktif = value.includes(o.id);
             return (
               <li
                 key={o.id}
@@ -174,6 +171,7 @@ function PilihPelanggan({ opsi, value, onChange, disabled }: PilihPelangganProps
                   aktif ? 'font-medium text-blue-700' : 'text-gray-700'
                 }`}
               >
+                <input type="checkbox" checked={aktif} readOnly tabIndex={-1} className="mr-2 pointer-events-none" />
                 {o.label}
                 {!o.adaPiutang && <span className="block text-[11px] font-normal text-gray-400">Tidak ada piutang</span>}
               </li>
@@ -181,6 +179,19 @@ function PilihPelanggan({ opsi, value, onChange, disabled }: PilihPelangganProps
           })}
           {hasil.length === 0 && <li className="px-3 py-2 text-gray-400">Pelanggan tidak ditemukan</li>}
         </ul>
+      )}
+
+      {terpilih.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+          {terpilih.map((o) => (
+            <span key={o.id} className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] text-blue-800">
+              {o.label}
+              <button type="button" onClick={() => pilih(o.id)} aria-label={`Hapus ${o.label}`} className="text-blue-400 hover:text-blue-800">
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -192,12 +203,12 @@ interface LaporanPiutangProps {
   judul: string;
   /** Isi pilihan filter. Harus fungsi yang stabil (di luar komponen). */
   muatOpsi: () => Promise<BarisPiutang[]>;
-  /** Ambil data terkini & susun PDF; null = tidak ada data. pelangganId kosong = semua. */
+  /** Ambil data terkini & susun PDF; null = tidak ada data. pelangganId (dipisah koma) kosong = semua. */
   buatPdf: (tglCetak: string, pelangganId: string, detail: boolean) => Promise<jsPDF | null>;
 }
 
 export default function LaporanPiutang({ judul, muatOpsi, buatPdf }: LaporanPiutangProps) {
-  const [pelangganId, setPelangganId] = useState('');
+  const [pelangganIds, setPelangganIds] = useState<string[]>([]);
   const [detail, setDetail] = useState(false);
   const [tglCetak, setTglCetak] = useState(todayStr());
 
@@ -232,7 +243,7 @@ export default function LaporanPiutang({ judul, muatOpsi, buatPdf }: LaporanPiut
     setError('');
     setEmpty(false);
     try {
-      const pdf = await buatPdf(tglCetak, pelangganId, detail);
+      const pdf = await buatPdf(tglCetak, pelangganIds.join(','), detail);
       if (!pdf) {
         replacePdfUrl('');
         setEmpty(true);
@@ -244,7 +255,7 @@ export default function LaporanPiutang({ judul, muatOpsi, buatPdf }: LaporanPiut
     } finally {
       setLoading(false);
     }
-  }, [pelangganId, tglCetak, detail, buatPdf, replacePdfUrl]);
+  }, [pelangganIds, tglCetak, detail, buatPdf, replacePdfUrl]);
 
   const inputCls =
     'w-full border border-gray-300 rounded px-3 py-2 text-sm focus:ring-2 focus:ring-blue-400 focus:outline-none';
@@ -260,8 +271,8 @@ export default function LaporanPiutang({ judul, muatOpsi, buatPdf }: LaporanPiut
             <label htmlFor="filter-pelanggan" className="block text-xs font-medium text-gray-600 mb-1">Pelanggan / Cabang</label>
             <PilihPelanggan
               opsi={opsiPelanggan}
-              value={pelangganId}
-              onChange={setPelangganId}
+              value={pelangganIds}
+              onChange={setPelangganIds}
               disabled={memuatOpsi}
             />
             <p className="mt-1 text-[11px] text-gray-400">Laporan hanya memuat yang masih punya piutang. Cabang bertanda [CAB].</p>

@@ -50,6 +50,7 @@ export async function POST(req: NextRequest) {
 
   await connectDB();
   const body = await req.json();
+  body.operator = auth.session.name;
   const { barangId, qty, satuanType, isi = 1, tanggal, ...rest } = body;
   const tanggalDate = tanggal ? new Date(tanggal) : new Date();
 

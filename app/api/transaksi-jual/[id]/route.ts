@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isValidObjectId } from 'mongoose';
+import Pelanggan from '@/models/Pelanggan';
+import Cabang from '@/models/Cabang';
 import connectDB from '@/lib/db';
 import TransaksiJual from '@/models/TransaksiJual';
 import Barang from '@/models/Barang';
@@ -20,7 +23,12 @@ export async function GET(
   const { id } = await params;
   const doc = await TransaksiJual.findById(id).lean();
   if (!doc) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  return NextResponse.json(doc);
+  // Saldo hutang pembeli saat ini (kosong bila bukan dari data master).
+  const pembeli = isValidObjectId(doc.pelangganId)
+    ? await Pelanggan.findById(doc.pelangganId).select('saldoPiutang').lean()
+      ?? await Cabang.findById(doc.pelangganId).select('saldoPiutang').lean()
+    : null;
+  return NextResponse.json({ ...doc, saldoPiutang: pembeli?.saldoPiutang });
 }
 
 export async function PUT(
@@ -36,10 +44,11 @@ export async function PUT(
   if (!old) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   const body = await req.json();
+  delete body.operator; // operator tetap pembuat transaksi
   const { items = [], pembayaran, grandTotal, pelangganId, kasId } = body;
 
   // Validasi bayar SEBELUM stok/piutang/kas lama di-revert.
-  const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar);
+  const hasilBayar = hitungBayar(pembayaran, grandTotal, body.bayar, pelangganId);
   if (!hasilBayar.ok) return NextResponse.json({ error: hasilBayar.error }, { status: 400 });
   const { bayar, kembalian } = hasilBayar;
   const errorRefNo = await cekRefNoEdit(TransaksiJual, id, body.refNo);
@@ -52,7 +61,7 @@ export async function PUT(
   }
   // Revert piutang lama
   if (old.pembayaran !== 'Cash' && old.pelangganId && old.grandTotal > 0) {
-    await ubahSaldoPiutang(old.pelangganId, -old.grandTotal);
+    await ubahSaldoPiutang(old.pelangganId, -(old.grandTotal - (old.kasMutasi || 0)));
   }
 
   // Revert kas lama (hanya nominal yang memang pernah dibukukan ke kas)
@@ -60,8 +69,9 @@ export async function PUT(
     await Kas.findByIdAndUpdate(old.kasId, { $inc: { saldo: -old.kasMutasi } });
   }
 
-  const piutang = pembayaran !== 'Cash' ? grandTotal : 0;
-  const kasMutasi = pembayaran === 'Cash' && kasId && grandTotal > 0 ? grandTotal : 0;
+  const piutang = pembayaran !== 'Cash' ? grandTotal - bayar : 0;
+  const diterima = pembayaran !== 'Cash' ? bayar : grandTotal;
+  const kasMutasi = kasId && diterima > 0 ? diterima : 0;
   const updated = await TransaksiJual.findByIdAndUpdate(
     id, { ...body, piutang, kasMutasi, bayar, kembalian }, { new: true, runValidators: true }
   );
@@ -77,8 +87,8 @@ export async function PUT(
     await Barang.findByIdAndUpdate(item.barangId, { $inc: { stok: -stokQty(item) } });
   }
   // Apply piutang baru
-  if (pembayaran !== 'Cash' && pelangganId && grandTotal > 0) {
-    await ubahSaldoPiutang(pelangganId, grandTotal);
+  if (pelangganId && piutang > 0) {
+    await ubahSaldoPiutang(pelangganId, piutang);
   }
 
   return NextResponse.json(updated);
@@ -103,7 +113,7 @@ export async function DELETE(
   }
   // Revert piutang
   if (doc.pembayaran !== 'Cash' && doc.pelangganId && doc.grandTotal > 0) {
-    await ubahSaldoPiutang(doc.pelangganId, -doc.grandTotal);
+    await ubahSaldoPiutang(doc.pelangganId, -(doc.grandTotal - (doc.kasMutasi || 0)));
   }
   // Revert kas
   if (doc.kasId && doc.kasMutasi > 0) {

@@ -295,7 +295,6 @@ export default function BayarHutangPage() {
   const [kasNama, setKasNama] = useState('');
   const [kasSaldo, setKasSaldo] = useState(0);
   const [keterangan, setKeterangan] = useState('');
-  const [operator] = useState('admin');
 
   // Items
   const [items, setItems] = useState<ItemRow[]>([emptyRow()]);
@@ -417,7 +416,7 @@ export default function BayarHutangPage() {
       tglHutang: toDateInput(h.tanggal),
       jmlHutang: h.hutang,
       returnAmount: h.returnAmount,
-      angsuran: h.hutang,
+      angsuran: 0,
     };
     setItems(prev => {
       const updated = prev.map((r, i) => i === targetRow ? { ...r, ...patch } : r);
@@ -451,7 +450,7 @@ export default function BayarHutangPage() {
         tglHutang: toDateInput(b.tanggal),
         jmlHutang: b.hutang,
         returnAmount: returnByRef[b.refNo] || 0,
-        angsuran: b.hutang,
+        angsuran: 0,
       }));
     if (newRows.length === 0) { setError('Tidak ada hutang outstanding untuk supplier ini.'); return; }
     setItems(prev => ensureEmptyLast([...prev.filter(r => r.transaksiBeliId), ...newRows]));
@@ -476,7 +475,7 @@ export default function BayarHutangPage() {
       const body = {
         ...(isEdit ? {} : { idemKey: idemKeyRef.current }),
         refNo, tanggal, supplierId, supplierKode, supplierNama, supplierAlamat,
-        kasId, kasKode, kasNama, keterangan, operator,
+        kasId, kasKode, kasNama, keterangan,
         totalBayar,
         items: validItems.map(({ _key, noHutangInput, ...r }) => r),
       };
