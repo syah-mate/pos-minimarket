@@ -21,7 +21,7 @@ export default function SatuanPicker({
   satuanList,
   current,
   hargaLabel,
-  hargaPerPcs,
+  hargaSatuan,
   onSelect,
   onClose,
 }: {
@@ -29,8 +29,8 @@ export default function SatuanPicker({
   satuanList: SatuanItem[];
   current?: string;
   hargaLabel: string;
-  /** Harga per satuan terkecil; harga tiap satuan = hargaPerPcs × isi. */
-  hargaPerPcs: number;
+  /** Harga 1 satuan yang ditampilkan di tiap baris. */
+  hargaSatuan: (s: SatuanItem) => number;
   onSelect: (s: SatuanItem) => void;
   onClose: () => void;
 }) {
@@ -97,7 +97,7 @@ export default function SatuanPicker({
                     {s.satuan === current && <span className="ml-1 text-xs font-normal opacity-75">(saat ini)</span>}
                   </td>
                   <td className="px-3 py-2 border border-gray-200 text-right">{s.isi}</td>
-                  <td className="px-3 py-2 border border-gray-200 text-right">{fmt(hargaPerPcs * s.isi)}</td>
+                  <td className="px-3 py-2 border border-gray-200 text-right">{fmt(hargaSatuan(s))}</td>
                 </tr>
               ))}
             </tbody>

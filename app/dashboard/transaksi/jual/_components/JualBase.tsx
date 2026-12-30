@@ -9,7 +9,7 @@ import InfiniteScroll from '@/components/InfiniteScroll';
 import ReceiptViewer from '@/components/ReceiptViewer';
 import PembayaranModal from '@/components/PembayaranModal';
 import SatuanPicker from '@/components/SatuanPicker';
-import { getSatuanList, type SatuanItem } from '@/lib/satuan';
+import { getSatuanList, hargaJualSatuan, type SatuanItem } from '@/lib/satuan';
 import type { ReceiptData } from '@/types/receipt';
 import { FiChevronDown, FiChevronRight, FiPrinter } from 'react-icons/fi';
 import { buatIdemKey } from '@/lib/idemKey';
@@ -99,6 +99,24 @@ const buildBarangUrl = (q: string, page: number, deep: boolean) =>
   `&fields=picker&count=0${deep ? '&deep=1' : ''}`;
 
 const fmt = (n: number) => new Intl.NumberFormat('id-ID').format(Math.round(n));
+
+/** Harga jual default di master (per satuan terkecil), sesuai jenis penjualan. */
+function hargaDefault(b: BarangOption, jenis: JenisJual) {
+  return jenis === 'toko'
+    ? (b.hargaJualToko || b.hargaJual)
+    : jenis === 'partai'
+    ? (b.hargaJualPartai || b.hargaJual)
+    : (b.hargaJualCabang || b.hargaJual);
+}
+
+const FIELD_HARGA = { toko: 'hargaJualToko', cabang: 'hargaJualCabang' } as const;
+
+/** Harga master 1 satuan `sat`. Partai selalu memakai harga partai × isi. */
+function hargaMaster(b: BarangOption, sat: SatuanItem, jenis: JenisJual) {
+  const dasar = hargaDefault(b, jenis);
+  if (jenis === 'partai') return dasar * sat.isi;
+  return hargaJualSatuan(b, sat, FIELD_HARGA[jenis], dasar);
+}
 
 function toDateInput(d: Date | string) {
   const dt = typeof d === 'string' ? new Date(d) : d;
@@ -418,11 +436,7 @@ function BarangPicker({ jenis, initialQ = '', onSelect, onClose, onAddBarang, re
             <tbody>
               {loading && <tr><td colSpan={7} className="text-center py-6 text-gray-400">Memuat...</td></tr>}
               {!loading && list.map((b, i) => {
-                const harga = jenis === 'toko'
-                  ? (b.hargaJualToko || b.hargaJual)
-                  : jenis === 'partai'
-                  ? (b.hargaJualPartai || b.hargaJual)
-                  : (b.hargaJualCabang || b.hargaJual);
+                const harga = hargaMaster(b, getSatuanList(b)[0], jenis);
                 const isSelected = i === selectedIndex;
                 return (
                   <tr key={b._id} ref={isSelected ? selectedRowRef : null}
@@ -851,20 +865,24 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setActiveCol(1);
   }
 
-  // Harga jual master = harga per satuan terkecil, sesuai jenis penjualan.
-  function hargaPerPcs(b: BarangOption) {
-    return jenis === 'toko'
-      ? (b.hargaJualToko || b.hargaJual)
-      : jenis === 'partai'
-      ? (b.hargaJualPartai || b.hargaJual)
-      : (b.hargaJualCabang || b.hargaJual);
+  // Harga baris bila satuannya diganti ke `sat`:
+  //   - satuan itu punya harga sendiri di master → harga itu;
+  //   - harga baris sudah diubah kasir (beda dari master) → dikonversi per isi;
+  //   - selain itu → harga master (harga satuan terkecil × isi).
+  function hargaGantiSatuan(row: ItemRow, b: BarangOption, sat: SatuanItem) {
+    if (row.satuan === sat.satuan) return row.harga;
+    const khusus = jenis === 'partai' ? 0 : sat[FIELD_HARGA[jenis]];
+    if (khusus) return khusus;
+    const asal = hargaMaster(b, { satuan: row.satuan, isi: row.isi || 1 }, jenis);
+    const diubahKasir = Math.round(row.harga) !== Math.round(asal);
+    return Math.round(diubahKasir ? (row.harga / (row.isi || 1)) * sat.isi : hargaMaster(b, sat, jenis));
   }
 
   // Barang baru masuk dengan satuan terkecil (isi 1) supaya scan tetap cepat.
   // Satuan diganti lewat kolom SATUAN (panah ke kolom itu lalu Enter, atau klik).
   function applyBarangToRow(idx: number, b: BarangOption) {
     const sat = getSatuanList(b)[0];
-    const harga = hargaPerPcs(b) * sat.isi;
+    const harga = hargaMaster(b, sat, jenis);
     const discPct = b.diskon;
     const qty = 1;
     const discRp = Math.round(qty * harga * (discPct / 100));
@@ -890,19 +908,17 @@ function JualBaseContent({ jenis }: JualBaseProps) {
     setSatuanPicker({ row: idx, barang: b });
   }
 
-  // Ganti satuan baris. Harga dikonversi lewat harga per satuan terkecil
-  // (mempertahankan harga yang sudah diubah kasir); qty & diskon % tetap.
+  // Ganti satuan baris. Harga mengikuti hargaGantiSatuan(); qty & diskon % tetap.
   function handleSelectSatuan(sat: SatuanItem) {
     const picker = satuanPicker;
     setSatuanPicker(null);
     if (!picker) return;
     const row = itemsRef.current[picker.row];
     if (!row?.barangId || row.satuan === sat.satuan) return;
-    const perPcs = row.harga / (row.isi || 1);
     updateItem(picker.row, {
       satuan: sat.satuan,
       isi: sat.isi,
-      harga: Math.round(perPcs * sat.isi),
+      harga: hargaGantiSatuan(row, picker.barang, sat),
       discPct: row.discPct, // hitung ulang diskon Rp dari harga baru
     });
   }
@@ -1370,23 +1386,14 @@ function JualBaseContent({ jenis }: JualBaseProps) {
                           <span className="text-red-600">Gagal memuat rincian. Tutup lalu buka lagi.</span>
                         ) : !rincian.items ? 'Memuat...' : (
                           <table className="w-full max-w-3xl">
-                            <thead>
-                              <tr className="text-gray-500">
-                                <th className="text-left font-semibold">NAMA BARANG</th>
-                                <th className="text-left font-semibold w-20">SATUAN</th>
-                                <th className="text-right font-semibold w-16">QTY</th>
-                                <th className="text-right font-semibold w-28">HARGA</th>
-                                <th className="text-right font-semibold w-28">SUBTOTAL</th>
-                              </tr>
-                            </thead>
                             <tbody>
                               {rincian.items.map((it, n) => (
                                 <tr key={n}>
                                   <td>{it.namaBarang}</td>
-                                  <td>{it.satuan}</td>
-                                  <td className="text-right">{it.qty}</td>
-                                  <td className="text-right">{fmt(it.harga)}</td>
-                                  <td className="text-right">{fmt(it.subtotal)}</td>
+                                  <td className="w-20">{it.satuan}</td>
+                                  <td className="text-right w-16">{it.qty}</td>
+                                  <td className="text-right w-28">{fmt(it.harga)}</td>
+                                  <td className="text-right w-28">{fmt(it.subtotal)}</td>
                                 </tr>
                               ))}
                             </tbody>
@@ -1806,9 +1813,9 @@ function JualBaseContent({ jenis }: JualBaseProps) {
           satuanList={getSatuanList(satuanPicker.barang)}
           current={items[satuanPicker.row]?.satuan}
           hargaLabel="HARGA / SAT"
-          hargaPerPcs={items[satuanPicker.row]
-            ? items[satuanPicker.row].harga / (items[satuanPicker.row].isi || 1)
-            : hargaPerPcs(satuanPicker.barang)}
+          hargaSatuan={s => items[satuanPicker.row]
+            ? hargaGantiSatuan(items[satuanPicker.row], satuanPicker.barang, s)
+            : hargaMaster(satuanPicker.barang, s, jenis)}
           onSelect={handleSelectSatuan}
           onClose={() => setSatuanPicker(null)}
         />

@@ -12,7 +12,13 @@
 export interface SatuanItem {
   satuan: string;
   isi: number;
+  /** Harga jual untuk 1 satuan ini. 0 / kosong = lihat hargaJualSatuan(). */
+  hargaJualToko?: number;
+  hargaJualCabang?: number;
 }
+
+/** Field harga per satuan; toko dan cabang berdiri sendiri-sendiri. */
+export type FieldHargaSatuan = "hargaJualToko" | "hargaJualCabang";
 
 interface LegacySatuan {
   satuanList?: SatuanItem[] | null;
@@ -38,10 +44,30 @@ function fromLegacy(b: LegacySatuan): SatuanItem[] {
 export function getSatuanList(b: LegacySatuan): SatuanItem[] {
   if (b.satuanList && b.satuanList.length > 0) {
     return [...b.satuanList]
-      .map((s) => ({ satuan: String(s.satuan || "").trim().toUpperCase(), isi: Number(s.isi) || 1 }))
+      .map((s) => ({
+        satuan: String(s.satuan || "").trim().toUpperCase(),
+        isi: Number(s.isi) || 1,
+        hargaJualToko: Number(s.hargaJualToko) || 0,
+        hargaJualCabang: Number(s.hargaJualCabang) || 0,
+      }))
       .sort((a, z) => a.isi - z.isi);
   }
   return fromLegacy(b);
+}
+
+/**
+ * Harga jual 1 satuan `sat`, dari `field` (harga toko atau cabang):
+ *   1. harga yang diisi khusus untuk satuan itu;
+ *   2. bila kosong: harga satuan terkecil × isi, di mana harga satuan terkecil
+ *      = harga khususnya, atau `hargaDefault` (harga jual toko/cabang) bila kosong.
+ */
+export function hargaJualSatuan(
+  b: LegacySatuan, sat: SatuanItem, field: FieldHargaSatuan, hargaDefault: number
+): number {
+  const list = getSatuanList(b);
+  const khusus = list.find((s) => s.satuan === sat.satuan)?.[field];
+  if (khusus) return khusus;
+  return (list[0][field] || hargaDefault) * sat.isi;
 }
 
 /**
@@ -60,6 +86,10 @@ export function validateSatuanList(list: SatuanItem[]): string | null {
     names.add(nama);
     if (!Number.isFinite(isi) || isi < 1) return `Isi satuan ${nama} minimal 1.`;
     if (isi === 1) isiSatu++;
+    for (const h of [s.hargaJualToko, s.hargaJualCabang]) {
+      const harga = Number(h ?? 0);
+      if (!Number.isFinite(harga) || harga < 0) return `Harga jual satuan ${nama} tidak valid.`;
+    }
   }
   if (isiSatu === 0) return "Satuan terkecil harus ber-isi 1.";
   if (isiSatu > 1) return "Hanya satuan terkecil yang boleh ber-isi 1; satuan lain harus lebih dari 1.";
@@ -81,17 +111,26 @@ export function legacyFromList(list: SatuanItem[]) {
 /**
  * Untuk import Excel (format hanya punya 2 satuan): bangun daftar dari kolom
  * lama, tapi pertahankan satuan tengah yang sudah ada di barang agar import
- * ulang tidak menghapus satuan ke-3 dst.
+ * ulang tidak menghapus satuan ke-3 dst. Harga jual per satuan juga dipertahankan
+ * selama nama dan isi satuannya tidak berubah.
  */
 export function mergeLegacyIntoList(existing: SatuanItem[] | undefined, legacy: LegacySatuan): SatuanItem[] {
-  const base = fromLegacy(legacy);
+  const base = fromLegacy(legacy).map((s) => {
+    const lama = getSatuanList({ satuanList: existing }).find((x) => x.satuan === s.satuan && x.isi === s.isi);
+    return { ...s, hargaJualToko: lama?.hargaJualToko || 0, hargaJualCabang: lama?.hargaJualCabang || 0 };
+  });
   const maxIsi = base[base.length - 1].isi;
   const names = new Set(base.map((s) => s.satuan));
   for (const s of existing || []) {
     const nama = String(s.satuan || "").trim().toUpperCase();
     const isi = Number(s.isi) || 1;
     if (isi > 1 && isi < maxIsi && !names.has(nama)) {
-      base.push({ satuan: nama, isi });
+      base.push({
+        satuan: nama,
+        isi,
+        hargaJualToko: Number(s.hargaJualToko) || 0,
+        hargaJualCabang: Number(s.hargaJualCabang) || 0,
+      });
       names.add(nama);
     }
   }

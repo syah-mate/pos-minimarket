@@ -166,6 +166,8 @@ export default function BarangModal({ initialData, onClose, onSave, saving }: Mo
     const list = form.satuanList.map((s, i) => ({
       satuan: s.satuan.trim().toUpperCase(),
       isi: i === 0 ? 1 : Number(s.isi),
+      hargaJualToko: Number(s.hargaJualToko) || 0,
+      hargaJualCabang: Number(s.hargaJualCabang) || 0,
     }));
     const err = validateSatuanList(list);
     if (err) { setSatuanError(err); return; }
@@ -241,8 +243,8 @@ export default function BarangModal({ initialData, onClose, onSave, saving }: Mo
               </div>
             </fieldset>
 
-            {/* Satuan & Harga side by side */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* Satuan & Harga */}
+            <div className="space-y-3">
               <fieldset className="border border-gray-300 rounded px-3 pb-3 pt-1">
                 <legend className="text-xs font-semibold text-gray-600 px-1">-Satuan dan Isi-</legend>
                 <table className="w-full text-xs">
@@ -250,6 +252,8 @@ export default function BarangModal({ initialData, onClose, onSave, saving }: Mo
                     <tr className="text-gray-600">
                       <th className="text-left font-normal pb-0.5">Satuan</th>
                       <th className="text-left font-normal pb-0.5 w-20">Isi</th>
+                      <th className="text-left font-normal pb-0.5 w-36">Harga Jual Toko</th>
+                      <th className="text-left font-normal pb-0.5 w-36">Harga Jual Cabang</th>
                       <th className="w-6" />
                     </tr>
                   </thead>
@@ -280,6 +284,20 @@ export default function BarangModal({ initialData, onClose, onSave, saving }: Mo
                             />
                           )}
                         </td>
+                        {(['hargaJualToko', 'hargaJualCabang'] as const).map((field) => (
+                          <td key={field} className="pr-1 pb-1">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              className={inp}
+                              value={s[field] || ''}
+                              placeholder="otomatis"
+                              aria-label={`Harga jual ${field === 'hargaJualToko' ? 'toko' : 'cabang'} per ${s.satuan}`}
+                              onChange={(e) => setSatuanRow(i, { [field]: +e.target.value })}
+                            />
+                          </td>
+                        ))}
                         <td className="pb-1 text-center">
                           {i > 0 && (
                             <button
@@ -310,12 +328,16 @@ export default function BarangModal({ initialData, onClose, onSave, saving }: Mo
                   Baris pertama = satuan terkecil (isi 1, stok dihitung dalam satuan ini).
                   Isi satuan lain dalam satuan terkecil, mis. DOS isi 40 = 40 {form.satuanList[0]?.satuan || 'PCS'}.
                 </p>
+                <p className="mt-1 text-[11px] text-gray-500 leading-snug">
+                  Harga jual per satuan boleh kosong: satuan terkecil memakai Harga Jual Toko/Cabang di
+                  bagian Harga, satuan lain memakai harga satuan terkecil × isi.
+                </p>
                 {satuanError && <p className="mt-1 text-xs text-red-600">{satuanError}</p>}
               </fieldset>
 
               <fieldset className="border border-gray-300 rounded px-3 pb-3 pt-1">
                 <legend className="text-xs font-semibold text-gray-600 px-1">-Harga-</legend>
-                <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-x-4 gap-y-2">
                   <div>
                     <label className={lbl}>Harga Beli (per satuan terkecil)</label>
                     <input type="number" min="0" className={inp} value={form.hargaBeli} onChange={(e) => set('hargaBeli', +e.target.value)} />

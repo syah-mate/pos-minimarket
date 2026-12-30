@@ -48,9 +48,9 @@ function PilihPelanggan({ opsi, value, onChange, disabled }: PilihPelangganProps
   // Daftar tetap terbuka supaya bisa memilih beberapa sekaligus.
   const pilih = (id: string) => {
     onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
-    setKetik(null);
-    // Daftar kembali utuh; sorotan tetap di pelanggan yang barusan dipilih.
-    setSorot(opsiPembeli.findIndex((o) => o.id === id));
+    // Ketikan dipertahankan; sorotan pindah ke pelanggan yang barusan dipilih.
+    const i = hasil.findIndex((o) => o.id === id);
+    if (i >= 0) setSorot(i);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

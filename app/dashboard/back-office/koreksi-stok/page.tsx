@@ -417,6 +417,8 @@ export default function KoreksiStokPage() {
   async function openEditForm(id: string) {
     const res = await fetch(`/api/koreksi-stok/${id}`);
     const doc = await res.json();
+    if (!res.ok) { alert(doc.message || 'Gagal memuat koreksi stok.'); return; }
+    if (doc.alasanTidakBisaEdit) { alert(doc.alasanTidakBisaEdit); return; }
     setEditId(id); setRefNo(doc.refNo); setTanggal(toDateInput(doc.tanggal));
     setJenisTransaksi(doc.jenisTransaksi || 'KOREKSI STOK');
     const loadedItems: ItemRow[] = (doc.items || []).map((it: ItemRow) => ({
@@ -478,8 +480,13 @@ export default function KoreksiStokPage() {
 
   async function handleHapus() {
     if (!selectedId) return;
-    if (!confirm('Hapus koreksi stok ini?')) return;
-    await fetch(`/api/koreksi-stok/${selectedId}`, { method: 'DELETE' });
+    if (!confirm('Hapus koreksi stok ini? Selisih stok barangnya akan dikembalikan.')) return;
+    const res = await fetch(`/api/koreksi-stok/${selectedId}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.message || 'Gagal menghapus koreksi stok.');
+      return;
+    }
     setSelectedId(null); fetchList();
   }
 

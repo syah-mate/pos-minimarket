@@ -54,6 +54,8 @@ const BarangSchema = new Schema<IBarang>(
           {
             satuan: { type: String, required: true, trim: true, uppercase: true },
             isi: { type: Number, required: true, min: 1 },
+            hargaJualToko: { type: Number, default: 0, min: 0 },
+            hargaJualCabang: { type: Number, default: 0, min: 0 },
           },
           { _id: false }
         ),

@@ -1823,7 +1823,7 @@ export default function BeliPage() {
           satuanList={getSatuanList(satuanPicker.barang)}
           current={items[satuanPicker.row]?.satuan}
           hargaLabel="HRG BELI / SAT"
-          hargaPerPcs={items[satuanPicker.row] ? hrgBeliPerPcs(items[satuanPicker.row]) : satuanPicker.barang.hargaBeli}
+          hargaSatuan={s => s.isi * (items[satuanPicker.row] ? hrgBeliPerPcs(items[satuanPicker.row]) : satuanPicker.barang.hargaBeli)}
           onSelect={handleSelectSatuan}
           onClose={() => setSatuanPicker(null)}
         />

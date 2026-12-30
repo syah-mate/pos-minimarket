@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import connectDB from "@/lib/db";
 import KoreksiStok from "@/models/KoreksiStok";
-import Barang from "@/models/Barang";
 import { requireRole } from "@/lib/authz";
+import { terapkanKoreksi } from "@/lib/koreksiStok";
 import { parsePaging, pagedJson } from '@/lib/paging';
 
 export async function GET(request: NextRequest) {
@@ -55,25 +55,16 @@ export async function POST(request: NextRequest) {
       }
       const refNo = `${prefix}${String(seq).padStart(3, "0")}`;
 
+      // Set stok master barang; stok lalu & selisih dihitung dari stok saat ini.
+      const items = await terapkanKoreksi(Array.isArray(body.items) ? body.items : [], session);
+
       const [doc] = await KoreksiStok.create([{
         ...body,
+        items,
         refNo,
         userId: auth.session.userId,
         userName: auth.session.name,
       }], { session });
-
-      // Update stok master barang untuk setiap item
-      if (body.items && Array.isArray(body.items)) {
-        for (const item of body.items) {
-          if (item.barangId && item.stokKini !== undefined) {
-            await Barang.findByIdAndUpdate(
-              item.barangId,
-              { stok: item.stokKini },
-              { session }
-            );
-          }
-        }
-      }
 
       return doc;
     });
